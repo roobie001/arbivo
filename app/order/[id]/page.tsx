@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { Suspense, use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -61,12 +61,7 @@ const stages = [
   ["FUNDS_RELEASED", "Delivered & Funds Released", PackageCheck],
 ] as const;
 
-export default function OrderPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+function OrderContent({ id }: { id: string }) {
   const searchParams = useSearchParams();
   const urlKey = searchParams.get("key");
 
@@ -1395,5 +1390,28 @@ export default function OrderPage({
         />
       )}
     </PageShell>
+  );
+}
+
+export default function OrderPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = use(params);
+  return (
+    <Suspense
+      fallback={
+        <PageShell role="tracker">
+          <PageMessage
+            icon={<Loader2 className="h-7 w-7 animate-spin text-emerald-400" />}
+          >
+            Loading order details…
+          </PageMessage>
+        </PageShell>
+      }
+    >
+      <OrderContent id={id} />
+    </Suspense>
   );
 }
