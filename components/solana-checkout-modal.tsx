@@ -1,0 +1,461 @@
+"use client";
+
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  Check,
+  Copy,
+  Loader2,
+  QrCode,
+  ShieldCheck,
+  Wallet,
+  X,
+} from "lucide-react";
+import { supabase, type EscrowOrder } from "@/lib/supabase";
+import {
+  buildSolanaPayUrl,
+  formatSolanaPayAmount,
+  getSolanaNetworkLabel,
+  isValidSolanaSignature,
+  normalizeSolanaNetwork,
+  normalizeTokenSymbol,
+} from "@/lib/solana";
+import {
+  formatTokenAmount,
+  formatTokenEquivalents,
+  getTokenPrices,
+  type TokenPrices,
+} from "@/lib/format";
+import { inputClass, primaryButtonClass } from "@/lib/ui";
+
+type CheckoutTab = "scan" | "manual";
+
+export function SolanaCheckoutModal({
+  open,
+  order,
+  amount,
+  onClose,
+  onPaymentSubmitted,
+}: {
+  open: boolean;
+  order: EscrowOrder;
+  amount: number;
+  onClose: () => void;
+  onPaymentSubmitted: (signature: string) => void;
+}) {
+  const [tab, setTab] = useState<CheckoutTab>("scan");
+  const [copied, setCopied] = useState<string | null>(null);
+  const [prices, setPrices] = useState<TokenPrices | null>(null);
+
+  // SSR-safe mounted check using useSyncExternalStore
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false
+  );
+
+  // Manual signature verification state
+  const [pasteSignature, setPasteSignature] = useState("");
+  const [verifyingSig, setVerifyingSig] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const network = normalizeSolanaNetwork(order.network);
+  const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
+  const networkLabel = getSolanaNetworkLabel(network);
+
+  useEffect(() => {
+    if (!open) return;
+    void getTokenPrices().then(setPrices);
+  }, [open]);
+
+  const solanaPayUri = useMemo(() => {
+    try {
+      return buildSolanaPayUrl({
+        vaultAddress: order.escrow_vault_address,
+        amount,
+        tokenSymbol,
+        network,
+        orderId: order.id,
+        referencePubkey: order.reference_pubkey,
+      });
+    } catch {
+      return null;
+    }
+  }, [
+    amount,
+    network,
+    order.escrow_vault_address,
+    order.id,
+    order.reference_pubkey,
+    tokenSymbol,
+  ]);
+
+  // Handle ESC key to close
+  useEffect(() => {
+    if (!open) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [onClose, open]);
+
+  // Live on-chain polling every 3000ms while open
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+
+    async function pollVerification() {
+      try {
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(order.id)}/verify-payment?ts=${Date.now()}`,
+          {
+            cache: "no-store",
+            headers: { "Cache-Control": "no-cache" },
+          }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          verified?: boolean;
+          deposit_txid?: string;
+          txid?: string;
+          status?: string;
+        };
+        const sig = data.deposit_txid || data.txid;
+        if (active && data.verified && sig) {
+          onPaymentSubmitted(sig);
+        }
+      } catch {
+        // Continue polling
+      }
+    }
+
+    const interval = window.setInterval(() => {
+      void pollVerification();
+    }, 3000);
+
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [open, order.id, onPaymentSubmitted]);
+
+  // Supabase Realtime subscription so status changes close modal immediately
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+
+    const channel = supabase
+      .channel(`escrow_orders:checkout:${order.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "escrow_orders",
+          filter: `id=eq.${order.id}`,
+        },
+        (payload) => {
+          if (!active) return;
+          const updated = payload.new as EscrowOrder;
+          if (
+            updated.status === "HELD_IN_ESCROW" ||
+            updated.status === "DISPATCHED" ||
+            updated.status === "FUNDS_RELEASED"
+          ) {
+            onPaymentSubmitted(
+              updated.deposit_txid || updated.fund_txid || "confirmed"
+            );
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      void supabase.removeChannel(channel);
+    };
+  }, [open, order.id, onPaymentSubmitted]);
+
+  async function copy(value: string, name: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+      } else if (typeof document !== "undefined") {
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(name);
+      window.setTimeout(() => setCopied(null), 1800);
+    } catch (err) {
+      console.warn("Failed to copy value:", err);
+    }
+  }
+
+  async function handleVerifySignature() {
+    setVerifyError(null);
+    const cleanSig = pasteSignature.trim();
+    if (!isValidSolanaSignature(cleanSig)) {
+      setVerifyError(
+        "Enter a valid base58 Solana transaction signature (64–88 characters)."
+      );
+      return;
+    }
+
+    setVerifyingSig(true);
+    try {
+      const response = await fetch(
+        `/api/orders/${encodeURIComponent(order.id)}/verify-payment`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ signature: cleanSig }),
+        }
+      );
+
+      const data = (await response.json()) as {
+        success?: boolean;
+        verified?: boolean;
+        deposit_txid?: string;
+        txid?: string;
+        error?: string;
+      };
+
+      const sig = data.deposit_txid || data.txid;
+      if (!response.ok || !data.success || !sig) {
+        throw new Error(
+          data.error || "Unable to verify transaction on Solana."
+        );
+      }
+
+      onPaymentSubmitted(sig);
+    } catch (err) {
+      setVerifyError(
+        err instanceof Error ? err.message : "Verification failed."
+      );
+    } finally {
+      setVerifyingSig(false);
+    }
+  }
+
+  if (!open) return null;
+
+  const fiatEquiv = formatTokenEquivalents(amount, tokenSymbol, prices);
+  const exactAmountStr = formatSolanaPayAmount(amount, tokenSymbol);
+
+  const manualFields = [
+    ["Arbivo Escrow Vault Address", order.escrow_vault_address, "vault"],
+    ["Exact Amount", exactAmountStr, "amount"],
+    ["Token", tokenSymbol, "token"],
+    ["Network", networkLabel, "network"],
+  ] as const;
+
+  const tabs: { id: CheckoutTab; label: string; icon: typeof QrCode }[] = [
+    { id: "scan", label: "Solana Pay QR", icon: QrCode },
+    { id: "manual", label: "Manual Transfer", icon: Copy },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm p-0 sm:items-center sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="solana-checkout-title"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-800/80 bg-[#0F172A] p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+      >
+        {/* Header */}
+        <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-800/80 pb-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-amber-500">
+                Arbivo Solana Checkout
+              </span>
+              <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+                {networkLabel}
+              </span>
+            </div>
+            <h2
+              id="solana-checkout-title"
+              className="mt-1 text-xl sm:text-2xl font-bold tracking-tight text-white"
+            >
+              Pay{" "}
+              <span className="tabular-nums text-amber-500">
+                {formatTokenAmount(amount, tokenSymbol)}
+              </span>
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
+              {fiatEquiv.summary}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close checkout"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Vault summary pill */}
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#030712] px-3.5 py-2.5 text-xs">
+          <span className="text-slate-400 shrink-0">Vault:</span>
+          <span className="truncate font-mono text-slate-200 select-all">
+            {order.escrow_vault_address}
+          </span>
+          <button
+            type="button"
+            onClick={() => void copy(order.escrow_vault_address, "header-vault")}
+            className="shrink-0 text-amber-400 hover:text-amber-300 font-semibold"
+          >
+            {copied === "header-vault" ? "Copied" : "Copy"}
+          </button>
+        </div>
+
+        {/* Tab Selection */}
+        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-[#030712] p-1.5">
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setTab(id);
+                setVerifyError(null);
+              }}
+              className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-2 text-xs font-semibold transition-colors ${
+                tab === id
+                  ? "bg-amber-500 text-slate-950 shadow-sm"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Tab 1: Solana Pay QR & Wallet Deep Link */}
+        {tab === "scan" && (
+          <div className="mt-5 text-center">
+            {solanaPayUri ? (
+              <>
+                <div className="mx-auto flex min-h-[242px] min-w-[242px] w-fit items-center justify-center rounded-2xl bg-white p-4 shadow-lg">
+                  {mounted ? (
+                    <QRCodeSVG value={solanaPayUri} size={210} includeMargin />
+                  ) : (
+                    <div className="flex h-[210px] w-[210px] items-center justify-center">
+                      <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+                    </div>
+                  )}
+                </div>
+                <p className="mt-3.5 text-xs sm:text-sm font-medium text-slate-300">
+                  Scan with Phantom, Solflare, or Seeker on{" "}
+                  <span className="text-amber-400 font-semibold">
+                    {networkLabel}
+                  </span>
+                  :
+                </p>
+                <a
+                  href={solanaPayUri}
+                  className={`${primaryButtonClass} mt-3.5 w-full py-3.5 text-sm`}
+                >
+                  <Wallet className="h-4 w-4 shrink-0" />
+                  <span>Open in Solana Wallet (Phantom / Solflare / Seeker)</span>
+                </a>
+              </>
+            ) : (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-300"
+              >
+                The escrow vault address is not a valid Solana public key.
+              </p>
+            )}
+
+            {/* Live Listening Indicator */}
+            <div className="mt-4 flex items-center justify-center gap-2.5 rounded-xl border border-slate-800 bg-[#030712] py-2.5 px-3.5 text-xs text-slate-300">
+              <span className="relative flex h-2.5 w-2.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" />
+              </span>
+              <span>Listening for on-chain deposit on {networkLabel}…</span>
+            </div>
+          </div>
+        )}
+
+        {/* Tab 2: Manual Transfer & Signature Verification */}
+        {tab === "manual" && (
+          <div className="mt-5 space-y-3.5">
+            {manualFields.map(([label, value, name]) => (
+              <div key={name}>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    {label}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => void copy(value, name)}
+                    className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/10 hover:text-amber-300"
+                  >
+                    {copied === name ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copied === name ? "Copied" : "Copy"}
+                  </button>
+                </div>
+                <div className="break-all select-all rounded-xl border border-slate-800 bg-[#030712] p-2.5 font-mono text-xs text-slate-200">
+                  {value}
+                </div>
+              </div>
+            ))}
+
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+              Send exactly{" "}
+              <strong className="font-mono text-amber-300">
+                {exactAmountStr} {tokenSymbol}
+              </strong>{" "}
+              on <strong>{networkLabel}</strong> to the vault address above, then
+              paste your Solana transaction signature below:
+            </div>
+
+            <div className="space-y-2.5">
+              <input
+                value={pasteSignature}
+                onChange={(e) => setPasteSignature(e.target.value)}
+                placeholder="Paste Solana transaction signature (base58)"
+                className={`${inputClass} font-mono text-xs`}
+              />
+              {verifyError && (
+                <p role="alert" className="text-xs text-red-400 leading-relaxed">
+                  {verifyError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleVerifySignature()}
+                disabled={verifyingSig || !pasteSignature.trim()}
+                className={`${primaryButtonClass} w-full`}
+              >
+                {verifyingSig ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-4 w-4" />
+                )}
+                Verify On-Chain Deposit
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
