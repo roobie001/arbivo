@@ -323,7 +323,9 @@ function OrderContent({ id }: { id: string }) {
         success?: boolean;
         status?: string;
         payoutTxid?: string;
+        release_txid?: string;
         txid?: string;
+        settlementStatus?: "PROCESSING" | "SETTLED" | "FAILED";
         error?: string;
       };
 
@@ -333,13 +335,26 @@ function OrderContent({ id }: { id: string }) {
         );
       }
 
+      const resolvedSig =
+        data.release_txid ?? data.payoutTxid ?? data.txid ?? undefined;
       setOrder((current) =>
         current
           ? {
               ...current,
               status: "FUNDS_RELEASED",
-              release_txid:
-                data.payoutTxid ?? data.txid ?? current.release_txid,
+              release_txid: resolvedSig ?? current.release_txid,
+              delivery_notes:
+                data.settlementStatus || resolvedSig
+                  ? JSON.stringify({
+                      ...parseOrderMetadata(current.delivery_notes).metadata,
+                      payout_status:
+                        data.settlementStatus ??
+                        (resolvedSig ? "SETTLED" : "PROCESSING"),
+                      ...(resolvedSig
+                        ? { settled_at: new Date().toISOString() }
+                        : {}),
+                    })
+                  : current.delivery_notes,
             }
           : current
       );
@@ -968,14 +983,18 @@ function OrderContent({ id }: { id: string }) {
           {released && (
             <SellerSettlementCard
               order={order}
-              onSettlementUpdated={(newStat) => {
+              onSettlementUpdated={(newStat, releaseTxid) => {
                 setOrder((prev) =>
                   prev
                     ? {
                         ...prev,
+                        release_txid: releaseTxid ?? prev.release_txid,
                         delivery_notes: JSON.stringify({
                           ...parseOrderMetadata(prev.delivery_notes).metadata,
                           payout_status: newStat,
+                          ...(newStat === "SETTLED"
+                            ? { settled_at: new Date().toISOString() }
+                            : {}),
                         }),
                       }
                     : prev

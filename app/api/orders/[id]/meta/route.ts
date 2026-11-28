@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { isValidSolanaSignature } from "@/lib/solana";
 import {
   mergeOrderMetadata,
   parseOrderMetadata,
@@ -16,6 +17,7 @@ interface MetaRequestBody {
   payout_status?: "PROCESSING" | "SETTLED" | "FAILED";
   settled_at?: string;
   payout_error?: string;
+  release_txid?: string;
   doorstep_address?: string;
   landmark?: string;
   rider_phone?: string;
@@ -40,7 +42,7 @@ export async function POST(
   const admin = getSupabaseAdmin();
   const { data: order, error: readError } = await admin
     .from("escrow_orders")
-    .select("id, status, delivery_notes, buyer_address")
+    .select("id, status, delivery_notes, buyer_address, release_txid")
     .eq("id", id)
     .maybeSingle();
 
@@ -55,6 +57,7 @@ export async function POST(
     body.payout_status ||
       body.settled_at ||
       body.payout_error !== undefined ||
+      body.release_txid !== undefined ||
       body.patch?.payout_status ||
       body.patch?.settled_at
   );
@@ -69,6 +72,25 @@ export async function POST(
     );
   }
 
+  let validatedReleaseSig: string | undefined;
+  if (
+    typeof body.release_txid === "string" &&
+    body.release_txid.trim().length > 0
+  ) {
+    const cleanSig = body.release_txid.trim();
+    if (!isValidSolanaSignature(cleanSig)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Please enter a valid base58 Solana payout signature (64–88 characters).",
+        },
+        { status: 400 }
+      );
+    }
+    validatedReleaseSig = cleanSig;
+  }
+
   const { metadata } = parseOrderMetadata(order.delivery_notes);
   const patch: Partial<OrderMetadata> = { ...(body.patch || {}) };
 
@@ -79,6 +101,13 @@ export async function POST(
   if (body.landmark) patch.landmark = body.landmark;
   if (body.rider_phone) patch.rider_phone = body.rider_phone;
   if (body.waybill_notes) patch.waybill_notes = body.waybill_notes;
+
+  if (validatedReleaseSig) {
+    patch.payout_status = "SETTLED";
+    if (!patch.settled_at) {
+      patch.settled_at = new Date().toISOString();
+    }
+  }
 
   if (body.disputeMessage) {
     const thread = Array.isArray(metadata.dispute_thread)
@@ -93,6 +122,10 @@ export async function POST(
   const updatePayload: Record<string, unknown> = {
     delivery_notes: updatedDeliveryNotes,
   };
+
+  if (validatedReleaseSig) {
+    updatePayload.release_txid = validatedReleaseSig;
+  }
 
   if (patch.doorstep_address) {
     const formattedAddress = patch.landmark
@@ -117,5 +150,9 @@ export async function POST(
   }
 
   const { metadata: finalMeta } = parseOrderMetadata(updatedDeliveryNotes);
-  return NextResponse.json({ success: true, metadata: finalMeta });
+  return NextResponse.json({
+    success: true,
+    metadata: finalMeta,
+    release_txid: validatedReleaseSig ?? order.release_txid ?? null,
+  });
 }

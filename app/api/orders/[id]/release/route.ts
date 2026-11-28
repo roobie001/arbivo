@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { isValidSolanaSignature } from "@/lib/solana";
-import { mergeOrderMetadata } from "@/lib/storage";
+import {
+  isValidSolanaSignature,
+  normalizeSolanaNetwork,
+  normalizeTokenSymbol,
+} from "@/lib/solana";
+import {
+  disburseSolanaVaultPayout,
+  isVaultPayoutConfigured,
+} from "@/lib/solana-payout";
+import { mergeOrderMetadata, type PayoutStatus } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,19 +55,27 @@ export async function POST(
         { status: 409 }
       );
     }
-    if (order.status === "FUNDS_RELEASED") {
+    if (order.status === "FUNDS_RELEASED" && order.release_txid) {
       return NextResponse.json({
         success: true,
         status: "FUNDS_RELEASED",
-        payoutTxid: order.release_txid ?? undefined,
+        payoutTxid: order.release_txid,
+        release_txid: order.release_txid,
+        settlementStatus: "SETTLED" as PayoutStatus,
       });
     }
-    if (order.status !== "DISPATCHED") {
+    if (order.status !== "DISPATCHED" && order.status !== "FUNDS_RELEASED") {
       return NextResponse.json(
         { success: false, error: "Only dispatched orders can be released." },
         { status: 409 }
       );
     }
+
+    const network = normalizeSolanaNetwork(order.network);
+    const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
+    const sellerWalletAddress =
+      order.seller_wallet_address || order.vendor_address;
+    const totalAmount = Number(order.amount) + Number(order.delivery_fee || 0);
 
     let payoutTxid: string | null = null;
     if (
@@ -78,6 +94,31 @@ export async function POST(
         );
       }
       payoutTxid = cleanSig;
+    } else if (isVaultPayoutConfigured()) {
+      try {
+        const result = await disburseSolanaVaultPayout({
+          network,
+          tokenSymbol,
+          sellerWalletAddress,
+          amount: totalAmount,
+        });
+        payoutTxid = result.signature;
+      } catch (err) {
+        const reason =
+          err instanceof Error
+            ? err.message
+            : "Automated Solana vault payout failed.";
+        console.error("[orders/release] vault disbursement failed:", err);
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Vault payout failed on ${
+              network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
+            }: ${reason}`,
+          },
+          { status: 502 }
+        );
+      }
     } else if (process.env.ARBIVO_PAYOUT_WEBHOOK_URL?.trim()) {
       const webhookUrl = process.env.ARBIVO_PAYOUT_WEBHOOK_URL.trim();
       const payoutRes = await fetch(webhookUrl, {
@@ -85,11 +126,10 @@ export async function POST(
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           orderId: id,
-          network: order.network ?? "devnet",
-          tokenSymbol: order.token_symbol ?? "USDC",
-          sellerWalletAddress:
-            order.seller_wallet_address || order.vendor_address,
-          amount: Number(order.amount) + Number(order.delivery_fee),
+          network,
+          tokenSymbol,
+          sellerWalletAddress,
+          amount: totalAmount,
         }),
         signal: AbortSignal.timeout(8000),
       });
@@ -112,8 +152,20 @@ export async function POST(
       payoutTxid = payoutJson?.signature ?? payoutJson?.txid ?? null;
     }
 
+    if (order.status === "FUNDS_RELEASED" && !payoutTxid) {
+      return NextResponse.json({
+        success: true,
+        status: "FUNDS_RELEASED",
+        settlementStatus: "PROCESSING" as PayoutStatus,
+      });
+    }
+
+    const settlementStatus: PayoutStatus = payoutTxid
+      ? "SETTLED"
+      : "PROCESSING";
     const updatedNotes = mergeOrderMetadata(order.delivery_notes, {
-      payout_status: "PROCESSING",
+      payout_status: settlementStatus,
+      ...(payoutTxid ? { settled_at: new Date().toISOString() } : {}),
     });
 
     const { data: releasedOrder, error: updateError } = await admin
@@ -124,7 +176,7 @@ export async function POST(
         delivery_notes: updatedNotes,
       })
       .eq("id", id)
-      .eq("status", "DISPATCHED")
+      .in("status", ["DISPATCHED", "FUNDS_RELEASED"])
       .select("id, status, release_txid")
       .maybeSingle();
 
@@ -149,6 +201,8 @@ export async function POST(
       success: true,
       status: "FUNDS_RELEASED",
       payoutTxid: releasedOrder.release_txid ?? undefined,
+      release_txid: releasedOrder.release_txid ?? undefined,
+      settlementStatus,
     });
   } catch (error) {
     console.error("[orders/release] unexpected error:", error);

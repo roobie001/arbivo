@@ -76,6 +76,17 @@ export function explorerTxUrl(
   return `https://solscan.io/tx/${cleanSig}`;
 }
 
+export function explorerAccountUrl(
+  address: string,
+  network: SolanaNetwork = "devnet"
+): string {
+  const cleanAddr = encodeURIComponent(address.trim());
+  if (network === "devnet") {
+    return `https://solscan.io/account/${cleanAddr}?cluster=devnet`;
+  }
+  return `https://solscan.io/account/${cleanAddr}`;
+}
+
 export function isValidSolanaAddress(address: string): boolean {
   if (typeof address !== "string") return false;
   const trimmed = address.trim();

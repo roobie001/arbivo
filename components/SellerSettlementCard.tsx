@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { EscrowOrder } from "@/lib/supabase";
 import {
+  explorerAccountUrl,
   explorerTxUrl,
   isValidSolanaSignature,
   normalizeSolanaNetwork,
@@ -22,11 +23,11 @@ import {
 } from "@/lib/solana";
 import { formatTokenAmount } from "@/lib/format";
 import { parseOrderMetadata, type PayoutStatus } from "@/lib/storage";
-import { cardClass, primaryButtonClass } from "@/lib/ui";
+import { cardClass, inputClass, primaryButtonClass } from "@/lib/ui";
 
 interface SellerSettlementCardProps {
   order: EscrowOrder;
-  onSettlementUpdated?: (newStatus: PayoutStatus) => void;
+  onSettlementUpdated?: (newStatus: PayoutStatus, releaseTxid?: string) => void;
   onRetryPayout?: () => Promise<void>;
 }
 
@@ -36,7 +37,17 @@ export function SellerSettlementCard({
   onRetryPayout,
 }: SellerSettlementCardProps) {
   const { metadata } = parseOrderMetadata(order.delivery_notes);
-  const payoutStatus: PayoutStatus = metadata.payout_status ?? "PROCESSING";
+  const releaseSig = order.release_txid;
+  const hasRealSig = Boolean(releaseSig && isValidSolanaSignature(releaseSig));
+
+  const rawStatus: PayoutStatus = metadata.payout_status ?? "PROCESSING";
+  const payoutStatus: PayoutStatus =
+    rawStatus === "FAILED"
+      ? "FAILED"
+      : rawStatus === "SETTLED" || hasRealSig
+        ? "SETTLED"
+        : "PROCESSING";
+
   const settledAt = metadata.settled_at;
   const payoutError = metadata.payout_error;
 
@@ -44,13 +55,14 @@ export function SellerSettlementCard({
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [manualReleaseSig, setManualReleaseSig] = useState("");
+  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
   const sellerWallet = order.seller_wallet_address || order.vendor_address;
   const totalPayout = Number(order.amount) + Number(order.delivery_fee);
-  const releaseSig = order.release_txid;
-  const hasRealSig = Boolean(releaseSig && isValidSolanaSignature(releaseSig));
+  const walletSolscanUrl = explorerAccountUrl(sellerWallet, network);
 
   async function copyValue(val: string, type: "txid" | "addr") {
     await navigator.clipboard.writeText(val);
@@ -65,6 +77,16 @@ export function SellerSettlementCard({
 
   async function handleConfirmReceipt() {
     if (updating) return;
+    setConfirmError(null);
+
+    const trimmedSig = manualReleaseSig.trim();
+    if (trimmedSig && !isValidSolanaSignature(trimmedSig)) {
+      setConfirmError(
+        "Payout signature must be a valid base58 Solana signature (64–88 characters), or leave blank."
+      );
+      return;
+    }
+
     setUpdating(true);
     try {
       const now = new Date().toISOString();
@@ -74,13 +96,29 @@ export function SellerSettlementCard({
         body: JSON.stringify({
           payout_status: "SETTLED",
           settled_at: now,
+          ...(trimmedSig ? { release_txid: trimmedSig } : {}),
         }),
       });
-      if (res.ok) {
-        onSettlementUpdated?.("SETTLED");
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        release_txid?: string | null;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.success) {
+        setConfirmError(data?.error || "Failed to update settlement status.");
+        return;
       }
+
+      setManualReleaseSig("");
+      onSettlementUpdated?.(
+        "SETTLED",
+        data.release_txid ?? (trimmedSig || undefined)
+      );
     } catch (err) {
-      console.error("Failed to mark settled:", err);
+      setConfirmError(
+        err instanceof Error ? err.message : "Failed to mark settled."
+      );
     } finally {
       setUpdating(false);
     }
@@ -143,9 +181,9 @@ export function SellerSettlementCard({
               <span className="font-semibold text-[#38BDF8]">
                 Solana Finality Note:
               </span>{" "}
-              Buyer delivery confirmation is recorded. Once you verify the{" "}
-              {tokenSymbol} payout in your wallet, confirm receipt below to mark
-              your seller ledger settled.
+              Buyer delivery confirmation is recorded. Check your destination
+              wallet on Solscan and confirm receipt below once the{" "}
+              {tokenSymbol} payout arrives.
             </p>
           </div>
 
@@ -158,23 +196,35 @@ export function SellerSettlementCard({
                 {formatTokenAmount(totalPayout, tokenSymbol)}
               </strong>
             </div>
+
             <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                   Destination Wallet
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void copyValue(sellerWallet, "addr")}
-                  className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
-                >
-                  {copiedAddress ? (
-                    <Check className="h-3 w-3" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  {copiedAddress ? "Copied" : "Copy"}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void copyValue(sellerWallet, "addr")}
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
+                  >
+                    {copiedAddress ? (
+                      <Check className="h-3 w-3" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    {copiedAddress ? "Copied" : "Copy"}
+                  </button>
+                  <a
+                    href={walletSolscanUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-white/[0.08] bg-[#11141A] px-2 py-0.5 text-[11px] font-medium text-[#38BDF8] transition-colors hover:border-[#38BDF8]/40 hover:text-sky-300"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    View Wallet on Solscan
+                  </a>
+                </div>
               </div>
               <span className="mt-1.5 block font-mono text-xs text-zinc-200">
                 {shortSolanaAddress(sellerWallet)}
@@ -182,42 +232,26 @@ export function SellerSettlementCard({
             </div>
           </div>
 
-          <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Settlement Signature
-              </span>
-              {hasRealSig && releaseSig && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void copyValue(releaseSig, "txid")}
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
-                  >
-                    {copiedTxid ? (
-                      <Check className="h-3 w-3" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    {copiedTxid ? "Copied" : "Copy"}
-                  </button>
-                  <a
-                    href={explorerTxUrl(releaseSig, network)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Solscan
-                  </a>
-                </div>
-              )}
-            </div>
-            <p className="mt-1.5 break-all select-all font-mono text-xs text-zinc-200">
-              {hasRealSig
-                ? releaseSig
-                : "Buyer confirmed release — awaiting vault payout confirmation"}
-            </p>
+          {/* Optional Payout Signature Input + Confirm Receipt */}
+          <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4 space-y-2.5">
+            <label
+              htmlFor="manual-payout-sig"
+              className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400"
+            >
+              Payout Transaction Signature (Optional)
+            </label>
+            <input
+              id="manual-payout-sig"
+              value={manualReleaseSig}
+              onChange={(e) => setManualReleaseSig(e.target.value)}
+              placeholder="Optional: paste Solana payout signature (base58)"
+              className={`${inputClass} h-10 font-mono text-xs`}
+            />
+            {confirmError && (
+              <p role="alert" className="text-xs text-rose-400">
+                {confirmError}
+              </p>
+            )}
           </div>
 
           <button
@@ -264,9 +298,20 @@ export function SellerSettlementCard({
               </strong>
             </div>
             <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
-              <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                Credited To
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Credited To
+                </span>
+                <a
+                  href={walletSolscanUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[26px] items-center gap-1 rounded-md border border-white/[0.08] bg-[#11141A] px-2 py-0.5 text-[11px] font-medium text-[#38BDF8] transition-colors hover:border-[#38BDF8]/40 hover:text-sky-300"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  View Wallet on Solscan
+                </a>
+              </div>
               <span className="mt-1.5 block font-mono text-xs text-zinc-200">
                 {shortSolanaAddress(sellerWallet)}
               </span>
@@ -274,24 +319,38 @@ export function SellerSettlementCard({
           </div>
 
           {hasRealSig && releaseSig && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
               <div className="min-w-0">
                 <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                   Settlement Signature
                 </span>
                 <span className="mt-0.5 block font-mono text-xs text-zinc-200 select-all truncate">
-                  {releaseSig.slice(0, 16)}…{releaseSig.slice(-12)}
+                  {releaseSig.slice(0, 14)}…{releaseSig.slice(-10)}
                 </span>
               </div>
-              <a
-                href={explorerTxUrl(releaseSig, network)}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 min-h-[32px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#11141A] px-3 py-1 text-xs font-medium text-emerald-400 transition-colors hover:border-white/20 hover:text-emerald-300"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                Solscan
-              </a>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void copyValue(releaseSig, "txid")}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/[0.08] bg-[#11141A] px-2.5 py-1 text-xs font-medium text-emerald-400 transition-colors hover:border-white/20 hover:text-emerald-300"
+                >
+                  {copiedTxid ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedTxid ? "Copied" : "Copy"}
+                </button>
+                <a
+                  href={explorerTxUrl(releaseSig, network)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Verify Payout on Solscan
+                </a>
+              </div>
             </div>
           )}
         </div>
