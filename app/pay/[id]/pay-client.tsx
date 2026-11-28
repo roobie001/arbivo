@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Check,
@@ -48,6 +49,7 @@ interface PayClientProps {
 }
 
 export function PayClient({ initialOrder }: PayClientProps) {
+  const router = useRouter();
   const [order, setOrder] = useState<EscrowOrder>(initialOrder);
 
   // Buyer Form Details — strictly empty defaults (never pre-fill fake identities)
@@ -239,6 +241,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
       paid_at: new Date().toISOString(),
       funded_at: new Date().toISOString(),
     }));
+    router.push(`/order/${order.id}`);
   }
 
   const total = Number(order.amount) + Number(order.delivery_fee);
@@ -550,13 +553,15 @@ export function PayClient({ initialOrder }: PayClientProps) {
         </Link>
       </div>
 
-      <SolanaCheckoutModal
-        open={checkoutOpen}
-        order={order}
-        amount={total}
-        onClose={() => setCheckoutOpen(false)}
-        onPaymentSubmitted={(sig) => recordFunding(sig)}
-      />
+      {checkoutOpen && (
+        <SolanaCheckoutModal
+          open={checkoutOpen}
+          order={order}
+          amount={total}
+          onClose={() => setCheckoutOpen(false)}
+          onPaymentSubmitted={(sig) => recordFunding(sig)}
+        />
+      )}
     </PageShell>
   );
 }

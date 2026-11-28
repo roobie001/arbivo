@@ -137,12 +137,23 @@ export interface BuildSolanaPayUrlInput {
   referencePubkey?: string | null;
 }
 
+/**
+ * Formats a token amount into a non-scientific decimal string with leading zero
+ * per the Solana Pay Transfer Request specification (max 9 decimals SOL, 6 decimals USDC).
+ */
 export function formatSolanaPayAmount(
   amount: number,
   tokenSymbol: TokenSymbol
 ): string {
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error("Payment amount must be positive.");
+  }
   const decimals = getTokenDecimals(tokenSymbol);
-  return amount.toFixed(decimals).replace(/\.?0+$/, "");
+  const fixed = amount.toFixed(decimals).replace(/\.?0+$/, "");
+  if (!fixed || fixed === "0" || Number(fixed) <= 0) {
+    throw new Error(`Amount is below minimum ${tokenSymbol} precision.`);
+  }
+  return fixed.startsWith(".") ? `0${fixed}` : fixed;
 }
 
 /**

@@ -1,3 +1,4 @@
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   Connection,
   LAMPORTS_PER_SOL,
@@ -31,6 +32,11 @@ export interface VerifyDepositResult {
   actualAmount?: number;
 }
 
+export interface SignatureLookupResult {
+  signatures: string[];
+  rpcError?: string;
+}
+
 function getConnection(network: SolanaNetwork): Connection {
   return new Connection(getSolanaRpcUrl(network), "confirmed");
 }
@@ -39,12 +45,10 @@ function extractAccountKeyStrings(tx: ParsedTransactionWithMeta): string[] {
   const keys = tx.transaction.message.accountKeys.map((k) =>
     typeof k === "string" ? k : "pubkey" in k ? k.pubkey.toBase58() : String(k)
   );
-  const loadedWritable = tx.meta?.loadedAddresses?.writable?.map((k) =>
-    k.toBase58()
-  ) ?? [];
-  const loadedReadonly = tx.meta?.loadedAddresses?.readonly?.map((k) =>
-    k.toBase58()
-  ) ?? [];
+  const loadedWritable =
+    tx.meta?.loadedAddresses?.writable?.map((k) => k.toBase58()) ?? [];
+  const loadedReadonly =
+    tx.meta?.loadedAddresses?.readonly?.map((k) => k.toBase58()) ?? [];
   return [...keys, ...loadedWritable, ...loadedReadonly];
 }
 
@@ -74,35 +78,94 @@ function collectAllParsedInstructions(
 }
 
 /**
- * Polls Solana RPC for a confirmed transaction referencing the order's unique tracking public key.
+ * Queries confirmed signatures referencing the order's unique tracking public key.
  */
-export async function findPaymentSignatureByReference(
+export async function findPaymentSignaturesByReference(
   referencePubkey: string,
-  network: SolanaNetwork
-): Promise<string | null> {
+  network: SolanaNetwork,
+  limit = 5
+): Promise<SignatureLookupResult> {
   if (!isValidSolanaAddress(referencePubkey)) {
-    return null;
+    return { signatures: [] };
   }
 
   try {
     const connection = getConnection(network);
-    const signatures = await connection.getSignaturesForAddress(
+    const entries = await connection.getSignaturesForAddress(
       new PublicKey(referencePubkey.trim()),
-      { limit: 5 },
+      { limit },
       "confirmed"
     );
 
-    const confirmed = signatures.find((entry) => entry.err === null);
-    return confirmed ? confirmed.signature : null;
+    return {
+      signatures: entries
+        .filter((entry) => entry.err === null)
+        .map((entry) => entry.signature),
+    };
   } catch (err) {
-    console.warn("[solana-verifier] findPaymentSignatureByReference error:", err);
-    return null;
+    const msg =
+      err instanceof Error ? err.message : "Solana RPC reference lookup failed.";
+    console.warn("[solana-verifier] findPaymentSignaturesByReference error:", err);
+    return { signatures: [], rpcError: msg };
+  }
+}
+
+export async function findPaymentSignatureByReference(
+  referencePubkey: string,
+  network: SolanaNetwork
+): Promise<string | null> {
+  const { signatures } = await findPaymentSignaturesByReference(
+    referencePubkey,
+    network,
+    5
+  );
+  return signatures[0] ?? null;
+}
+
+/**
+ * Fallback scan on the escrow vault address when mobile wallets strip `reference=`.
+ * Returns confirmed signatures on or after `minBlockTimeSec`.
+ */
+export async function findVaultRecentConfirmedSignatures(
+  vaultAddress: string,
+  network: SolanaNetwork,
+  minBlockTimeSec: number,
+  limit = 15
+): Promise<SignatureLookupResult> {
+  if (!isValidSolanaAddress(vaultAddress)) {
+    return { signatures: [] };
+  }
+
+  try {
+    const connection = getConnection(network);
+    const entries = await connection.getSignaturesForAddress(
+      new PublicKey(vaultAddress.trim()),
+      { limit },
+      "confirmed"
+    );
+
+    const signatures = entries
+      .filter((entry) => {
+        if (entry.err !== null) return false;
+        if (typeof entry.blockTime === "number") {
+          return entry.blockTime >= minBlockTimeSec;
+        }
+        return true;
+      })
+      .map((entry) => entry.signature);
+
+    return { signatures };
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : "Solana RPC vault scan failed.";
+    console.warn("[solana-verifier] findVaultRecentConfirmedSignatures error:", err);
+    return { signatures: [], rpcError: msg };
   }
 }
 
 /**
  * Verifies on-chain that a Solana transaction transferred at least `expectedAmount`
- * of `tokenSymbol` (SOL or cluster USDC) into `expectedVaultAddress`.
+ * of `tokenSymbol` (SOL or cluster USDC) into `expectedVaultAddress` using integer atomic units.
  */
 export async function verifySolanaEscrowDeposit(
   params: VerifyDepositParams
@@ -185,11 +248,14 @@ export async function verifySolanaEscrowDeposit(
   }
 
   const vault = expectedVaultAddress.trim();
+  const parsedInstructions = collectAllParsedInstructions(tx);
 
   if (tokenSymbol === "SOL") {
-    const epsilon = 1e-6;
+    const expectedLamports = BigInt(
+      Math.round(expectedAmount * LAMPORTS_PER_SOL)
+    );
     const vaultIdx = accountKeys.indexOf(vault);
-    let balanceDeltaSol = 0;
+    let balanceDeltaLamports = BigInt(0);
 
     if (
       vaultIdx >= 0 &&
@@ -198,44 +264,54 @@ export async function verifySolanaEscrowDeposit(
       vaultIdx < tx.meta.preBalances.length &&
       vaultIdx < tx.meta.postBalances.length
     ) {
-      const deltaLamports =
-        tx.meta.postBalances[vaultIdx] - tx.meta.preBalances[vaultIdx];
-      balanceDeltaSol = deltaLamports / LAMPORTS_PER_SOL;
+      const delta =
+        BigInt(tx.meta.postBalances[vaultIdx]) -
+        BigInt(tx.meta.preBalances[vaultIdx]);
+      if (delta > BigInt(0)) {
+        balanceDeltaLamports = delta;
+      }
     }
 
-    let transferLamports = 0;
-    for (const ix of collectAllParsedInstructions(tx)) {
+    let transferLamports = BigInt(0);
+    for (const ix of parsedInstructions) {
       if (ix.program === "system") {
         const parsed = ix.parsed as {
           type?: string;
-          info?: { destination?: string; lamports?: number };
+          info?: { destination?: string; lamports?: number | string };
         };
         if (
-          parsed?.type === "transfer" &&
+          (parsed?.type === "transfer" || parsed?.type === "transferWithSeed") &&
           parsed.info?.destination === vault &&
-          typeof parsed.info?.lamports === "number"
+          parsed.info?.lamports !== undefined
         ) {
-          transferLamports += parsed.info.lamports;
+          transferLamports += BigInt(Math.round(Number(parsed.info.lamports)));
         }
       }
     }
-    const parsedTransferSol = transferLamports / LAMPORTS_PER_SOL;
-    const actualAmount = Math.max(balanceDeltaSol, parsedTransferSol);
 
-    if (actualAmount + epsilon < expectedAmount) {
+    const actualLamports =
+      balanceDeltaLamports > transferLamports
+        ? balanceDeltaLamports
+        : transferLamports;
+    const actualAmount = Number(actualLamports) / LAMPORTS_PER_SOL;
+
+    // Allow 1 lamport rounding tolerance for JS decimal arithmetic
+    if (actualLamports + BigInt(1) < expectedLamports) {
       return {
         verified: false,
         actualAmount,
-        reason: `Insufficient SOL received by vault. Expected ${expectedAmount} SOL, received ${actualAmount.toFixed(6)} SOL.`,
+        reason: `Insufficient SOL received by vault. Expected ${expectedAmount} SOL, received ${actualAmount.toFixed(9).replace(/\.?0+$/, "")} SOL.`,
       };
     }
 
     return { verified: true, actualAmount };
   }
 
-  // SPL USDC verification
-  const epsilon = 1e-5;
+  // SPL USDC verification (cluster-specific mint + integer atomic units)
   const usdcMint = getUsdcMint(network);
+  const expectedRaw = BigInt(
+    Math.round(expectedAmount * 10 ** USDC_DECIMALS)
+  );
   const preTokens = tx.meta?.preTokenBalances ?? [];
   const postTokens = tx.meta?.postTokenBalances ?? [];
 
@@ -247,10 +323,22 @@ export async function verifySolanaEscrowDeposit(
   }
 
   let deltaRaw = BigInt(0);
-  let foundVaultTokenAccount = false;
+  const vaultTokenAccountAddresses = new Set<string>();
+  try {
+    const vaultAta = getAssociatedTokenAddressSync(
+      new PublicKey(usdcMint),
+      new PublicKey(vault),
+      true
+    ).toBase58();
+    vaultTokenAccountAddresses.add(vaultAta);
+  } catch {
+    // Ignore ATA derivation edge case
+  }
+
   for (const bal of postTokens) {
     if (bal.mint === usdcMint && bal.owner === vault) {
-      foundVaultTokenAccount = true;
+      const acctKey = accountKeys[bal.accountIndex];
+      if (acctKey) vaultTokenAccountAddresses.add(acctKey);
       const postVal = BigInt(bal.uiTokenAmount.amount || "0");
       const preVal = preByIndex.get(bal.accountIndex) ?? BigInt(0);
       if (postVal > preVal) {
@@ -259,14 +347,43 @@ export async function verifySolanaEscrowDeposit(
     }
   }
 
-  const actualAmount = Number(deltaRaw) / 10 ** USDC_DECIMALS;
+  let ixTransferRaw = BigInt(0);
+  for (const ix of parsedInstructions) {
+    if (ix.program === "spl-token") {
+      const parsed = ix.parsed as {
+        type?: string;
+        info?: {
+          destination?: string;
+          amount?: string;
+          mint?: string;
+          tokenAmount?: { amount?: string };
+        };
+      };
+      const dest = parsed?.info?.destination;
+      if (!dest || !vaultTokenAccountAddresses.has(dest)) continue;
 
-  if (!foundVaultTokenAccount || actualAmount + epsilon < expectedAmount) {
+      if (parsed.type === "transfer" && parsed.info?.amount) {
+        ixTransferRaw += BigInt(parsed.info.amount);
+      } else if (
+        parsed.type === "transferChecked" &&
+        parsed.info?.tokenAmount?.amount &&
+        (!parsed.info.mint || parsed.info.mint === usdcMint)
+      ) {
+        ixTransferRaw += BigInt(parsed.info.tokenAmount.amount);
+      }
+    }
+  }
+
+  const actualRaw = deltaRaw > ixTransferRaw ? deltaRaw : ixTransferRaw;
+  const actualAmount = Number(actualRaw) / 10 ** USDC_DECIMALS;
+
+  if (actualRaw + BigInt(1) < expectedRaw) {
+    const foundAny = vaultTokenAccountAddresses.size > 0 && actualRaw > BigInt(0);
     return {
       verified: false,
       actualAmount,
-      reason: foundVaultTokenAccount
-        ? `Insufficient USDC received by vault. Expected ${expectedAmount} USDC, received ${actualAmount.toFixed(4)} USDC.`
+      reason: foundAny
+        ? `Insufficient USDC received by vault. Expected ${expectedAmount} USDC, received ${actualAmount.toFixed(6).replace(/\.?0+$/, "")} USDC.`
         : `No USDC (${usdcMint.slice(0, 6)}…) deposit to the Arbivo vault was found in this transaction on ${
             network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
           }.`,
