@@ -2,13 +2,12 @@ import Link from "next/link";
 
 interface LogoProps {
   className?: string;
-  size?: "sm" | "md" | "lg";
 }
 
 export function ArbivoLogo({ className = "h-8 w-8 sm:h-9 sm:w-9" }: LogoProps) {
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center rounded-xl border border-slate-800/90 bg-gradient-to-b from-slate-900 to-[#030712] p-1.5 shadow-md shadow-amber-500/5 ${className}`}
+      className={`relative flex shrink-0 items-center justify-center rounded-xl border border-white/[0.1] bg-[#11141A] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_6px_16px_rgba(0,0,0,0.4)] ${className}`}
       aria-hidden="true"
     >
       <svg
@@ -18,50 +17,62 @@ export function ArbivoLogo({ className = "h-8 w-8 sm:h-9 sm:w-9" }: LogoProps) {
         className="h-full w-full"
       >
         <defs>
-          <linearGradient id="arbivoGoldGradient" x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FDE047" />
-            <stop offset="50%" stopColor="#EAB308" />
-            <stop offset="100%" stopColor="#CA8A04" />
-          </linearGradient>
-          <linearGradient id="arbivoEmeraldGradient" x1="12" y1="16" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+          <linearGradient
+            id="arbivoEmeraldStroke"
+            x1="7"
+            y1="6"
+            x2="29"
+            y2="30"
+            gradientUnits="userSpaceOnUse"
+          >
             <stop offset="0%" stopColor="#34D399" />
+            <stop offset="100%" stopColor="#10B981" />
+          </linearGradient>
+          <linearGradient
+            id="arbivoInnerChevron"
+            x1="12"
+            y1="14"
+            x2="24"
+            y2="26"
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor="#6EE7B7" />
             <stop offset="100%" stopColor="#059669" />
           </linearGradient>
-          <filter id="arbivoVaultGlow" x="-20%" y="-20%" width="140%" height="140%">
-            <feDropShadow dx="0" dy="1" stdDeviation="1.5" floodColor="#EAB308" floodOpacity="0.25" />
-          </filter>
         </defs>
 
-        {/* Outer Vault Hexagonal Shield Boundary */}
+        {/* Precision Geometric Vault Shield Frame */}
         <path
-          d="M18 3L30 8.5V19.5C30 25.5 24.5 30.5 18 33C11.5 30.5 6 25.5 6 19.5V8.5L18 3Z"
-          stroke="#334155"
-          strokeWidth="1.25"
+          d="M18 3.5L29.5 8.2V18.6C29.5 24.9 24.4 29.9 18 32.5C11.6 29.9 6.5 24.9 6.5 18.6V8.2L18 3.5Z"
+          stroke="rgba(255,255,255,0.18)"
+          strokeWidth="1.3"
           strokeLinejoin="round"
-          className="opacity-75"
         />
 
-        {/* Arbivo Apex 'A' Vault Arch */}
+        {/* Interlocking Split-Chevron Apex */}
         <path
-          d="M10.5 25.5L18 9L25.5 25.5"
-          stroke="url(#arbivoGoldGradient)"
-          strokeWidth="2.75"
+          d="M11 23.5L18 10.5L21.5 17"
+          stroke="url(#arbivoEmeraldStroke)"
+          strokeWidth="2.6"
           strokeLinecap="round"
           strokeLinejoin="round"
-          filter="url(#arbivoVaultGlow)"
+        />
+        <path
+          d="M25 23.5L20 14.3"
+          stroke="url(#arbivoInnerChevron)"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
 
-        {/* Escrow Bridge Crossbar */}
+        {/* Vault Lock Crossbar & Keystone Node */}
         <path
-          d="M13 20.5H23"
-          stroke="url(#arbivoEmeraldGradient)"
-          strokeWidth="2.4"
+          d="M13.2 21.2H22.8"
+          stroke="#34D399"
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
-
-        {/* Center Emerald Arbitration Node */}
-        <circle cx="18" cy="20.5" r="2.75" fill="url(#arbivoEmeraldGradient)" />
-        <circle cx="18" cy="20.5" r="1.1" fill="#030712" />
+        <circle cx="18" cy="21.2" r="2.2" fill="#090B0E" stroke="#34D399" strokeWidth="1.5" />
       </svg>
     </div>
   );
@@ -69,20 +80,20 @@ export function ArbivoLogo({ className = "h-8 w-8 sm:h-9 sm:w-9" }: LogoProps) {
 
 export function BrandLockup({
   href = "/",
-  subtitle = "Solana Escrow",
+  subtitle = "SOLANA ESCROW",
 }: {
   href?: string;
   subtitle?: string;
 }) {
   const content = (
-    <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+    <div className="flex shrink-0 items-center gap-2.5">
       <ArbivoLogo className="h-8 w-8 sm:h-9 sm:w-9 shrink-0" />
-      <div className="flex items-baseline gap-2 shrink-0">
-        <span className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-          Arb<span className="text-amber-500">ivo</span>
+      <div className="flex items-center gap-2.5 shrink-0">
+        <span className="text-lg sm:text-xl font-bold tracking-tight text-white">
+          Arb<span className="text-emerald-400">ivo</span>
         </span>
         {subtitle && (
-          <span className="hidden rounded-full border border-slate-800 bg-slate-900/90 px-2.5 py-0.5 text-xs font-medium text-slate-400 sm:inline-block">
+          <span className="hidden rounded-md border border-white/[0.08] bg-[#11141A] px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-zinc-400 sm:inline-block">
             {subtitle}
           </span>
         )}

@@ -229,12 +229,12 @@ export function SellerDashboard({
         role="dialog"
         aria-modal="true"
         aria-labelledby="seller-dash-title"
-        className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-t-2xl border border-slate-800/80 bg-[#0F172A] shadow-2xl sm:rounded-2xl"
+        className="flex max-h-[88vh] w-full max-w-4xl flex-col rounded-t-2xl border border-white/[0.1] bg-[#11141A] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-2xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 p-5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-amber-400">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
               <LayoutDashboard className="h-5 w-5" />
             </span>
             <div>
@@ -244,7 +244,7 @@ export function SellerDashboard({
               >
                 Seller Payout Dashboard &amp; Ledger
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-zinc-400">
                 {profile?.store_name
                   ? `Seller: ${profile.store_name}`
                   : "Track Solana escrow holdings and settlements"}
@@ -255,14 +255,14 @@ export function SellerDashboard({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Search & Lookup Bar */}
-        <div className="border-b border-slate-800 bg-[#030712]/60 p-4">
+        <div className="border-b border-white/[0.07] bg-[#090B0E]/80 p-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -271,7 +271,7 @@ export function SellerDashboard({
             className="flex gap-2"
           >
             <div className="relative flex-1 min-w-0">
-              <Search className="pointer-events-none absolute inset-y-0 left-3 my-auto h-4 w-4 text-slate-400" />
+              <Search className="pointer-events-none absolute inset-y-0 left-3 my-auto h-4 w-4 text-zinc-400" />
               <input
                 value={lookupValue}
                 onChange={(e) => setLookupValue(e.target.value)}
@@ -308,41 +308,41 @@ export function SellerDashboard({
           {/* 3 Summary Cards */}
           <div className="grid gap-3 sm:grid-cols-3">
             {/* Card 1: Held in Escrow */}
-            <div className="rounded-2xl border border-slate-800 bg-[#030712] p-4 sm:p-5">
-              <div className="flex items-center justify-between text-slate-400">
-                <span className="text-xs font-semibold uppercase tracking-wider">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#161A22] p-4 sm:p-5">
+              <div className="flex items-center justify-between text-zinc-400">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider">
                   Held in Escrow
                 </span>
-                <ShieldCheck className="h-4 w-4 text-amber-500" />
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
               </div>
               <strong className="mt-2 block font-mono text-xl sm:text-2xl font-bold tabular-nums text-white">
                 {formatBucketPrimary(heldBucket)}
               </strong>
-              <p className="mt-1 text-xs text-slate-400 tabular-nums">
+              <p className="mt-1 font-mono text-xs text-zinc-400 tabular-nums">
                 {formatBucketFiat(heldBucket, prices)}
               </p>
             </div>
 
             {/* Card 2: Pending Settlement */}
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5">
-              <div className="flex items-center justify-between text-amber-300">
-                <span className="text-xs font-semibold uppercase tracking-wider">
+            <div className="rounded-2xl border border-[#38BDF8]/25 bg-[#38BDF8]/[0.06] p-4 sm:p-5">
+              <div className="flex items-center justify-between text-[#38BDF8]">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider">
                   Pending Settlement
                 </span>
                 <Clock className="h-4 w-4" />
               </div>
-              <strong className="mt-2 block font-mono text-xl sm:text-2xl font-bold tabular-nums text-amber-400">
+              <strong className="mt-2 block font-mono text-xl sm:text-2xl font-bold tabular-nums text-[#38BDF8]">
                 {formatBucketPrimary(pendingBucket)}
               </strong>
-              <p className="mt-1 text-xs text-amber-200/80 tabular-nums">
+              <p className="mt-1 font-mono text-xs text-sky-200/80 tabular-nums">
                 {formatBucketFiat(pendingBucket, prices)}
               </p>
             </div>
 
             {/* Card 3: Total Settled */}
-            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 sm:p-5">
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.08] p-4 sm:p-5">
               <div className="flex items-center justify-between text-emerald-300">
-                <span className="text-xs font-semibold uppercase tracking-wider">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider">
                   Total Settled
                 </span>
                 <CheckCircle2 className="h-4 w-4" />
@@ -350,32 +350,32 @@ export function SellerDashboard({
               <strong className="mt-2 block font-mono text-xl sm:text-2xl font-bold tabular-nums text-emerald-400">
                 {formatBucketPrimary(settledBucket)}
               </strong>
-              <p className="mt-1 text-xs text-emerald-200/80 tabular-nums">
+              <p className="mt-1 font-mono text-xs text-emerald-200/80 tabular-nums">
                 {formatBucketFiat(settledBucket, prices)}
               </p>
             </div>
           </div>
 
           {/* Chronological Payout Ledger */}
-          <div className="rounded-2xl border border-slate-800/80 bg-[#030712] p-5 overflow-hidden">
+          <div className="rounded-2xl border border-white/[0.08] bg-[#161A22] p-5 overflow-hidden">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 Chronological Payout Ledger ({orders.length})
               </h3>
-              <span className="text-xs text-slate-400">Sorted by newest</span>
+              <span className="text-xs text-zinc-400">Sorted by newest</span>
             </div>
 
             {loading ? (
               <div className="flex justify-center py-10">
-                <Loader2 className="h-6 w-6 animate-spin text-amber-500" />
+                <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
               </div>
             ) : orders.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">
+              <div className="py-10 text-center text-xs text-zinc-400">
                 No orders found for this seller identifier. Create an escrow
                 link or lookup another phone/wallet.
               </div>
             ) : (
-              <div className="divide-y divide-slate-800">
+              <div className="divide-y divide-white/[0.07]">
                 {orders.map((ord) => {
                   const total = Number(ord.amount) + Number(ord.delivery_fee);
                   const tokenSymbol = normalizeTokenSymbol(ord.token_symbol);
@@ -403,26 +403,32 @@ export function SellerDashboard({
                           <p className="truncate text-sm sm:text-base font-semibold text-white">
                             {ord.item_title}
                           </p>
-                          <span className="rounded-full border border-slate-800 bg-slate-900 px-2 py-0.5 text-[11px] font-medium text-slate-400">
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                              network === "devnet"
+                                ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                                : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+                            }`}
+                          >
                             {getSolanaNetworkLabel(network)}
                           </span>
                           {ord.status === "PENDING_PAYMENT" && (
-                            <span className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                            <span className="rounded-full border border-white/[0.08] bg-[#11141A] px-2.5 py-0.5 text-xs text-zinc-300">
                               Awaiting Deposit
                             </span>
                           )}
                           {ord.status === "HELD_IN_ESCROW" && (
-                            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs text-amber-400">
+                            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs text-emerald-300">
                               Held in Escrow
                             </span>
                           )}
                           {ord.status === "DISPATCHED" && (
-                            <span className="rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-xs text-blue-300">
+                            <span className="rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-2.5 py-0.5 text-xs text-[#38BDF8]">
                               Dispatched
                             </span>
                           )}
                           {ord.status === "DISPUTED" && (
-                            <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-xs text-red-300">
+                            <span className="rounded-full border border-rose-500/35 bg-rose-500/10 px-2.5 py-0.5 text-xs text-rose-300">
                               Disputed
                             </span>
                           )}
@@ -430,8 +436,8 @@ export function SellerDashboard({
                             <span
                               className={`rounded-full border px-2.5 py-0.5 text-xs ${
                                 payoutStatus === "SETTLED"
-                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                                  : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                                  ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+                                  : "border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
                               }`}
                             >
                               {payoutStatus === "SETTLED"
@@ -441,16 +447,16 @@ export function SellerDashboard({
                           )}
                         </div>
 
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                          <span>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400">
+                          <span className="font-mono tabular-nums">
                             {new Date(ord.created_at).toLocaleDateString()}
                           </span>
                           <span>·</span>
-                          <span className="font-mono font-semibold tabular-nums text-amber-400">
+                          <span className="font-mono font-semibold tabular-nums text-emerald-400">
                             {formatTokenAmount(total, tokenSymbol)}
                           </span>
                           <span>·</span>
-                          <span className="text-xs text-slate-400 tabular-nums">
+                          <span className="font-mono text-xs text-zinc-400 tabular-nums">
                             {
                               formatTokenEquivalents(
                                 total,
@@ -468,7 +474,7 @@ export function SellerDashboard({
                             type="button"
                             onClick={() => void confirmWalletReceipt(ord.id)}
                             disabled={updatingId === ord.id}
-                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-semibold text-amber-400 transition-colors hover:bg-amber-500/20 disabled:opacity-50"
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
                           >
                             {updatingId === ord.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -482,7 +488,7 @@ export function SellerDashboard({
                         <Link
                           href={orderHref}
                           onClick={onClose}
-                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-800 bg-[#0B1120] px-3 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-white/[0.08] bg-[#11141A] px-3 text-xs font-semibold text-zinc-300 transition-colors hover:border-white/20 hover:text-white"
                         >
                           View Order <ArrowRight className="h-3.5 w-3.5" />
                         </Link>

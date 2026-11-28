@@ -22,7 +22,7 @@ function DashboardContent() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="text-xs font-semibold text-amber-500 hover:underline"
+          className="text-xs font-semibold text-emerald-400 hover:underline"
         >
           Re-open Seller Ledger
         </button>

@@ -52,7 +52,6 @@ export function DisputeDrawer({
   const [submittingDispute, setSubmittingDispute] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Evidence thread state
   const [newMessage, setNewMessage] = useState("");
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -190,12 +189,12 @@ export function DisputeDrawer({
         role="dialog"
         aria-modal="true"
         aria-labelledby="dispute-title"
-        className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-t-2xl border border-slate-800/80 bg-[#0F172A] shadow-2xl sm:rounded-2xl"
+        className="flex max-h-[88vh] w-full max-w-xl flex-col rounded-t-2xl border border-white/[0.1] bg-[#11141A] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-2xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 p-5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] p-5">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400">
               <ShieldAlert className="h-5 w-5" />
             </span>
             <div>
@@ -207,7 +206,7 @@ export function DisputeDrawer({
                   ? "Structured Dispute Resolution"
                   : "Raise an Escrow Dispute"}
               </h2>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-zinc-400">
                 {isAlreadyDisputed
                   ? `Reason: ${disputeCategory}`
                   : "Payouts will be frozen immediately"}
@@ -218,7 +217,7 @@ export function DisputeDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
@@ -227,11 +226,11 @@ export function DisputeDrawer({
         {/* Scrollable Body */}
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {/* Dispute Warning Banner */}
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4">
             <div className="flex items-start gap-3">
-              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <div className="text-xs leading-relaxed text-amber-200">
-                <span className="font-semibold text-amber-300">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <div className="text-xs leading-relaxed text-rose-200">
+                <span className="font-semibold text-rose-300">
                   Escrow Vault Freeze Active:
                 </span>{" "}
                 All payouts are locked (`HTTP 409`). Funds remain in the Arbivo
@@ -242,52 +241,52 @@ export function DisputeDrawer({
           </div>
 
           {/* Settlement Criteria Checklist */}
-          <div className="rounded-xl border border-slate-800/80 bg-[#030712] p-4">
-            <h3 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <FileText className="h-4 w-4 text-amber-500" />
+          <div className="rounded-xl border border-white/[0.08] bg-[#161A22] p-4">
+            <h3 className="mb-3 flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+              <FileText className="h-4 w-4 text-emerald-400" />
               Escrow Settlement Criteria Checklist
             </h3>
             <ul className="grid gap-2.5 sm:grid-cols-2">
-              <li className="flex items-start gap-2.5 rounded-xl border border-slate-800/80 bg-[#0B1120] p-3 text-xs">
-                <Truck className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <li className="flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-[#11141A] p-3 text-xs">
+                <Truck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 <div>
                   <span className="font-semibold text-white">
                     1. Seller Dispatch Proof
                   </span>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-zinc-400">
                     Waybill slip, rider phone log, dispatch receipt.
                   </p>
                 </div>
               </li>
-              <li className="flex items-start gap-2.5 rounded-xl border border-slate-800/80 bg-[#0B1120] p-3 text-xs">
-                <Camera className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <li className="flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-[#11141A] p-3 text-xs">
+                <Camera className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 <div>
                   <span className="font-semibold text-white">
                     2. Buyer Unboxing Evidence
                   </span>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-zinc-400">
                     Uncut unboxing photos showing seals and defects.
                   </p>
                 </div>
               </li>
-              <li className="flex items-start gap-2.5 rounded-xl border border-slate-800/80 bg-[#0B1120] p-3 text-xs">
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <li className="flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-[#11141A] p-3 text-xs">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 <div>
                   <span className="font-semibold text-white">
                     3. Delivery SLA &amp; Handover PIN
                   </span>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-zinc-400">
                     Rider timestamp &amp; 4-digit handover verification.
                   </p>
                 </div>
               </li>
-              <li className="flex items-start gap-2.5 rounded-xl border border-slate-800/80 bg-[#0B1120] p-3 text-xs">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <li className="flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-[#11141A] p-3 text-xs">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 <div>
                   <span className="font-semibold text-white">
                     4. In-App Evidence Log
                   </span>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-zinc-400">
                     All messages &amp; attachments anchored to the order record.
                   </p>
                 </div>
@@ -307,15 +306,15 @@ export function DisputeDrawer({
                       onClick={() => setSelectedReason(reason)}
                       className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border p-3 text-left text-xs font-medium transition-colors ${
                         selectedReason === reason
-                          ? "border-amber-500/60 bg-amber-500/10 text-amber-300"
-                          : "border-slate-800 bg-[#030712] text-slate-400 hover:text-white"
+                          ? "border-rose-500/50 bg-rose-500/10 text-rose-200"
+                          : "border-white/[0.08] bg-[#161A22] text-zinc-400 hover:text-white"
                       }`}
                     >
                       <span
                         className={`h-2.5 w-2.5 shrink-0 rounded-full border ${
                           selectedReason === reason
-                            ? "border-amber-400 bg-amber-400"
-                            : "border-slate-600"
+                            ? "border-rose-400 bg-rose-400"
+                            : "border-zinc-600"
                         }`}
                       />
                       {reason}
@@ -334,7 +333,7 @@ export function DisputeDrawer({
                   value={initialStatement}
                   onChange={(e) => setInitialStatement(e.target.value)}
                   placeholder="Describe the discrepancy with dispatch, delivery, or condition..."
-                  className={`${inputClass} min-h-[90px] text-sm`}
+                  className={`${inputClass} min-h-[90px] py-3 text-sm`}
                 />
               </div>
 
@@ -348,7 +347,7 @@ export function DisputeDrawer({
                     onClick={() => fileInputRef.current?.click()}
                     className={`${secondaryButtonClass} text-xs font-semibold`}
                   >
-                    <ImageIcon className="h-4 w-4" />
+                    <ImageIcon className="h-4 w-4 text-emerald-400" />
                     Upload Photo
                   </button>
                   <input
@@ -364,7 +363,7 @@ export function DisputeDrawer({
                       <img
                         src={photoPreview}
                         alt="Evidence preview"
-                        className="h-12 w-12 rounded-xl border border-slate-700 object-cover"
+                        className="h-12 w-12 rounded-xl border border-white/15 object-cover"
                       />
                       <button
                         type="button"
@@ -373,7 +372,7 @@ export function DisputeDrawer({
                           if (fileInputRef.current)
                             fileInputRef.current.value = "";
                         }}
-                        className="absolute -right-1.5 -top-1.5 rounded-full bg-red-600 p-1 text-white shadow"
+                        className="absolute -right-1.5 -top-1.5 rounded-full bg-rose-600 p-1 text-white shadow"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -385,7 +384,7 @@ export function DisputeDrawer({
               {error && (
                 <p
                   role="alert"
-                  className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-300"
+                  className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-300"
                 >
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   {error}
@@ -395,7 +394,7 @@ export function DisputeDrawer({
               <button
                 type="submit"
                 disabled={submittingDispute}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 text-sm font-semibold text-slate-950 transition-colors hover:bg-amber-400 disabled:opacity-50"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-rose-500 px-4 text-sm font-semibold text-white transition-colors hover:bg-rose-400 disabled:opacity-50"
               >
                 {submittingDispute ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -407,8 +406,8 @@ export function DisputeDrawer({
             </form>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   Live Dispute Evidence Thread ({messages.length})
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-400">
@@ -419,7 +418,7 @@ export function DisputeDrawer({
 
               <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
                 {messages.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-slate-400">
+                  <p className="py-6 text-center text-xs text-zinc-400">
                     No evidence messages posted yet. Use the form below to
                     submit photos and details.
                   </p>
@@ -438,12 +437,12 @@ export function DisputeDrawer({
                         <div
                           className={`max-w-[85%] rounded-2xl border p-3.5 text-xs ${
                             isMe
-                              ? "border-amber-500/30 bg-amber-500/10 text-white"
-                              : "border-slate-800 bg-[#030712] text-slate-200"
+                              ? "border-emerald-500/30 bg-emerald-500/10 text-white"
+                              : "border-white/[0.08] bg-[#161A22] text-zinc-200"
                           }`}
                         >
-                          <div className="mb-1.5 flex items-center justify-between gap-4 text-xs text-slate-400">
-                            <span className="font-semibold uppercase tracking-wider">
+                          <div className="mb-1.5 flex items-center justify-between gap-4 text-xs text-zinc-400">
+                            <span className="font-mono text-[10px] font-semibold uppercase tracking-wider">
                               {msg.sender === "seller"
                                 ? "Seller"
                                 : msg.sender === "buyer"
@@ -451,7 +450,7 @@ export function DisputeDrawer({
                                 : "Mediator"}
                               {isMe ? " (You)" : ""}
                             </span>
-                            <span>
+                            <span className="font-mono text-[10px]">
                               {new Date(msg.createdAt).toLocaleTimeString([], {
                                 hour: "2-digit",
                                 minute: "2-digit",
@@ -462,7 +461,7 @@ export function DisputeDrawer({
                             {msg.text}
                           </p>
                           {msg.photoUrl && (
-                            <div className="mt-2.5 overflow-hidden rounded-xl border border-slate-800">
+                            <div className="mt-2.5 overflow-hidden rounded-xl border border-white/[0.08]">
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
                                 src={msg.photoUrl}
@@ -486,13 +485,13 @@ export function DisputeDrawer({
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
                     placeholder="Post evidence message or clarification..."
-                    className={`${inputClass} min-h-[80px] pr-12 text-sm`}
+                    className={`${inputClass} min-h-[80px] py-3 pr-12 text-sm`}
                   />
                   <div className="absolute bottom-2.5 right-2 flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                      className="rounded-lg p-2 text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
                       title="Attach photo"
                     >
                       <ImageIcon className="h-4 w-4" />
@@ -508,14 +507,14 @@ export function DisputeDrawer({
                 </div>
 
                 {photoPreview && (
-                  <div className="relative inline-flex items-center gap-2.5 rounded-xl border border-slate-800 bg-[#030712] p-2 text-xs">
+                  <div className="relative inline-flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#161A22] p-2 text-xs">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={photoPreview}
                       alt="Attachment preview"
                       className="h-10 w-10 rounded-lg object-cover"
                     />
-                    <span className="text-slate-300">Photo attached</span>
+                    <span className="text-zinc-300">Photo attached</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -523,7 +522,7 @@ export function DisputeDrawer({
                         if (fileInputRef.current)
                           fileInputRef.current.value = "";
                       }}
-                      className="rounded-full bg-red-600/80 p-1 text-white hover:bg-red-600"
+                      className="rounded-full bg-rose-600/80 p-1 text-white hover:bg-rose-600"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -531,7 +530,7 @@ export function DisputeDrawer({
                 )}
 
                 {error && (
-                  <p role="alert" className="text-xs text-red-300">
+                  <p role="alert" className="text-xs text-rose-300">
                     {error}
                   </p>
                 )}

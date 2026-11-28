@@ -47,14 +47,12 @@ export function SolanaCheckoutModal({
   const [copied, setCopied] = useState<string | null>(null);
   const [prices, setPrices] = useState<TokenPrices | null>(null);
 
-  // SSR-safe mounted check using useSyncExternalStore
   const mounted = useSyncExternalStore(
     () => () => undefined,
     () => true,
     () => false
   );
 
-  // Manual signature verification state
   const [pasteSignature, setPasteSignature] = useState("");
   const [verifyingSig, setVerifyingSig] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -90,7 +88,6 @@ export function SolanaCheckoutModal({
     tokenSymbol,
   ]);
 
-  // Handle ESC key to close
   useEffect(() => {
     if (!open) return;
     function closeOnEscape(event: KeyboardEvent) {
@@ -140,7 +137,7 @@ export function SolanaCheckoutModal({
     };
   }, [open, order.id, onPaymentSubmitted]);
 
-  // Supabase Realtime subscription so status changes close modal immediately
+  // Supabase Realtime subscription
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -268,16 +265,22 @@ export function SolanaCheckoutModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="solana-checkout-title"
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-800/80 bg-[#0F172A] p-5 shadow-2xl sm:rounded-2xl sm:p-6"
+        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-white/[0.1] bg-[#11141A] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_24px_60px_rgba(0,0,0,0.65)] sm:rounded-2xl sm:p-6"
       >
         {/* Header */}
-        <div className="mb-4 flex items-start justify-between gap-4 border-b border-slate-800/80 pb-4">
+        <div className="mb-4 flex items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-amber-500">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-400">
                 Arbivo Solana Checkout
               </span>
-              <span className="rounded-full border border-slate-700 bg-slate-900 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  network === "devnet"
+                    ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                    : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+                }`}
+              >
                 {networkLabel}
               </span>
             </div>
@@ -286,11 +289,11 @@ export function SolanaCheckoutModal({
               className="mt-1 text-xl sm:text-2xl font-bold tracking-tight text-white"
             >
               Pay{" "}
-              <span className="tabular-nums text-amber-500">
+              <span className="font-mono tabular-nums text-emerald-400">
                 {formatTokenAmount(amount, tokenSymbol)}
               </span>
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
+            <p className="mt-0.5 font-mono text-xs text-zinc-400 tabular-nums">
               {fiatEquiv.summary}
             </p>
           </div>
@@ -298,29 +301,29 @@ export function SolanaCheckoutModal({
             type="button"
             onClick={onClose}
             aria-label="Close checkout"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Vault summary pill */}
-        <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#030712] px-3.5 py-2.5 text-xs">
-          <span className="text-slate-400 shrink-0">Vault:</span>
-          <span className="truncate font-mono text-slate-200 select-all">
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#161A22] px-3.5 py-2.5 text-xs">
+          <span className="text-zinc-400 shrink-0">Vault:</span>
+          <span className="truncate font-mono text-zinc-200 select-all">
             {order.escrow_vault_address}
           </span>
           <button
             type="button"
             onClick={() => void copy(order.escrow_vault_address, "header-vault")}
-            className="shrink-0 text-amber-400 hover:text-amber-300 font-semibold"
+            className="shrink-0 text-emerald-400 hover:text-emerald-300 font-semibold"
           >
             {copied === "header-vault" ? "Copied" : "Copy"}
           </button>
         </div>
 
         {/* Tab Selection */}
-        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-[#030712] p-1.5">
+        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-[#090B0E] p-1.5">
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -331,8 +334,8 @@ export function SolanaCheckoutModal({
               }}
               className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-2 text-xs font-semibold transition-colors ${
                 tab === id
-                  ? "bg-amber-500 text-slate-950 shadow-sm"
-                  : "text-slate-400 hover:text-white"
+                  ? "bg-[#10B981] text-[#04130D] shadow-sm"
+                  : "text-zinc-400 hover:text-white"
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
@@ -346,18 +349,24 @@ export function SolanaCheckoutModal({
           <div className="mt-5 text-center">
             {solanaPayUri ? (
               <>
-                <div className="mx-auto flex min-h-[242px] min-w-[242px] w-fit items-center justify-center rounded-2xl bg-white p-4 shadow-lg">
+                <div className="mx-auto flex min-h-[238px] min-w-[238px] w-fit items-center justify-center rounded-2xl bg-white p-3.5 shadow-lg">
                   {mounted ? (
                     <QRCodeSVG value={solanaPayUri} size={210} includeMargin />
                   ) : (
                     <div className="flex h-[210px] w-[210px] items-center justify-center">
-                      <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
+                      <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
                     </div>
                   )}
                 </div>
-                <p className="mt-3.5 text-xs sm:text-sm font-medium text-slate-300">
+                <p className="mt-3.5 text-xs sm:text-sm font-medium text-zinc-300">
                   Scan with Phantom, Solflare, or Seeker on{" "}
-                  <span className="text-amber-400 font-semibold">
+                  <span
+                    className={`font-semibold ${
+                      network === "devnet"
+                        ? "text-[#38BDF8]"
+                        : "text-emerald-400"
+                    }`}
+                  >
                     {networkLabel}
                   </span>
                   :
@@ -373,17 +382,17 @@ export function SolanaCheckoutModal({
             ) : (
               <p
                 role="alert"
-                className="rounded-xl border border-red-500/30 bg-red-500/10 p-3.5 text-xs text-red-300"
+                className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-300"
               >
                 The escrow vault address is not a valid Solana public key.
               </p>
             )}
 
             {/* Live Listening Indicator */}
-            <div className="mt-4 flex items-center justify-center gap-2.5 rounded-xl border border-slate-800 bg-[#030712] py-2.5 px-3.5 text-xs text-slate-300">
+            <div className="mt-4 flex items-center justify-center gap-2.5 rounded-xl border border-white/[0.07] bg-[#161A22] py-2.5 px-3.5 text-xs text-zinc-300">
               <span className="relative flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-amber-500" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
               </span>
               <span>Listening for on-chain deposit on {networkLabel}…</span>
             </div>
@@ -396,13 +405,13 @@ export function SolanaCheckoutModal({
             {manualFields.map(([label, value, name]) => (
               <div key={name}>
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  <label className="font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                     {label}
                   </label>
                   <button
                     type="button"
                     onClick={() => void copy(value, name)}
-                    className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/10 hover:text-amber-300"
+                    className="inline-flex min-h-[30px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
                   >
                     {copied === name ? (
                       <Check className="h-3.5 w-3.5" />
@@ -412,15 +421,15 @@ export function SolanaCheckoutModal({
                     {copied === name ? "Copied" : "Copy"}
                   </button>
                 </div>
-                <div className="break-all select-all rounded-xl border border-slate-800 bg-[#030712] p-2.5 font-mono text-xs text-slate-200">
+                <div className="break-all select-all rounded-xl border border-white/[0.07] bg-[#161A22] p-2.5 font-mono text-xs text-zinc-200">
                   {value}
                 </div>
               </div>
             ))}
 
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-xs leading-relaxed text-emerald-200">
               Send exactly{" "}
-              <strong className="font-mono text-amber-300">
+              <strong className="font-mono text-emerald-300">
                 {exactAmountStr} {tokenSymbol}
               </strong>{" "}
               on <strong>{networkLabel}</strong> to the vault address above, then
@@ -435,7 +444,7 @@ export function SolanaCheckoutModal({
                 className={`${inputClass} font-mono text-xs`}
               />
               {verifyError && (
-                <p role="alert" className="text-xs text-red-400 leading-relaxed">
+                <p role="alert" className="text-xs text-rose-400 leading-relaxed">
                   {verifyError}
                 </p>
               )}

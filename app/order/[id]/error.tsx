@@ -20,19 +20,19 @@ export default function OrderError({
   return (
     <PageShell role="tracker">
       <div className="mx-auto max-w-md text-center py-12 px-4">
-        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/10 text-red-400 shadow-sm shadow-red-500/10">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-400 shadow-sm">
           <AlertTriangle className="h-8 w-8" />
         </div>
         <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
           Order Tracker Unavailable
         </h2>
-        <p className="mt-2.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
+        <p className="mt-2.5 text-xs sm:text-sm text-zinc-300 leading-relaxed">
           An unexpected error occurred while loading this order tracking view.
           Your escrow status and funds are safe.
         </p>
 
         {process.env.NODE_ENV !== "production" && error?.message && (
-          <div className="mt-4 rounded-xl border border-slate-800 bg-[#030712] p-3 text-left font-mono text-[11px] text-red-300 overflow-x-auto">
+          <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#11141A] p-3 text-left font-mono text-[11px] text-rose-300 overflow-x-auto">
             {error.message}
           </div>
         )}

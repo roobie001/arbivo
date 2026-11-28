@@ -95,13 +95,13 @@ export default async function PayPage({ params }: PageProps) {
     return (
       <PageShell role="buyer">
         <div className="mx-auto max-w-md text-center py-12 px-4">
-          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-800 bg-[#0F172A] text-slate-400">
-            <PackageSearch className="h-8 w-8 text-amber-500" />
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#11141A] text-zinc-400">
+            <PackageSearch className="h-8 w-8 text-emerald-400" />
           </div>
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
             Escrow Order Not Found or Unavailable
           </h2>
-          <p className="mt-2.5 text-xs sm:text-sm text-slate-400 leading-relaxed">
+          <p className="mt-2.5 text-xs sm:text-sm text-zinc-400 leading-relaxed">
             This payment link may have expired, contains an invalid reference,
             or the escrow was already fulfilled.
           </p>

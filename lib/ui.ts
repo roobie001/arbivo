@@ -1,20 +1,22 @@
-// Shared Tailwind class strings for consistent Fintech styling, typography,
-// and accessible touch targets across landing, checkout, tracker, and modals.
+// Shared Tailwind class strings for Arbivo's "Swiss Ledger & Emerald Vault" design system.
 
 export const inputClass =
-  "h-12 w-full rounded-xl border border-slate-700/80 bg-[#030712] px-4 text-sm sm:text-base text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20";
+  "h-12 w-full rounded-xl border border-white/[0.09] bg-[#090B0E] px-4 text-sm sm:text-base text-zinc-100 placeholder:text-zinc-500 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20";
 
 export const labelClass =
-  "mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400";
+  "mb-2 block font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-400";
 
 export const cardClass =
-  "rounded-2xl border border-slate-800/80 bg-[#0F172A]/90 backdrop-blur-sm shadow-xl shadow-black/20";
+  "rounded-2xl border border-white/[0.08] bg-[#11141A] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_18px_40px_rgba(0,0,0,0.45)]";
+
+export const recessedPanelClass =
+  "rounded-xl border border-white/[0.07] bg-[#161A22]";
 
 export const primaryButtonClass =
-  "group flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 text-sm sm:text-base font-semibold text-[#030712] shadow-lg shadow-amber-500/10 transition hover:bg-amber-400 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50";
+  "group flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#10B981] px-5 text-sm sm:text-base font-semibold text-[#04130D] shadow-[0_8px_24px_rgba(16,185,129,0.18)] transition hover:bg-[#34D399] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50";
 
 export const secondaryButtonClass =
-  "flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-700/80 bg-slate-900/80 px-4 text-sm font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50";
+  "flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/[0.1] bg-[#161A22] px-4 text-sm font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-[#1C212B] hover:text-white active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50";
 
 export const darkButtonClass =
-  "flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-slate-700/80 bg-slate-800 px-5 text-sm sm:text-base font-semibold text-slate-100 transition hover:bg-slate-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60";
+  "flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/[0.08] bg-[#161A22] px-5 text-sm sm:text-base font-semibold text-zinc-100 transition hover:bg-[#1C212B] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60";

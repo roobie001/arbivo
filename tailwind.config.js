@@ -3,12 +3,13 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        canvas: "#0A0B0D",
-        surface: "#121418",
-        "border-subtle": "#1F232B",
-        "primary-text": "#F4F5F7",
-        "muted-text": "#8A93A2",
-        brand: { DEFAULT: "#F4B728", hover: "#E0A419" },
+        canvas: "#090B0E",
+        surface: "#11141A",
+        elevated: "#161A22",
+        "border-subtle": "rgba(255, 255, 255, 0.08)",
+        "primary-text": "#F4F6F8",
+        "muted-text": "#94A3B8",
+        brand: { DEFAULT: "#10B981", hover: "#34D399" },
       },
     },
   },

@@ -97,20 +97,18 @@ export function SellerSettlementCard({
   }
 
   return (
-    <div
-      className={`${cardClass} overflow-hidden border-slate-800/80 p-5 sm:p-6 shadow-xl`}
-    >
+    <div className={`${cardClass} overflow-hidden p-5 sm:p-6`}>
       {/* Header */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
             <Wallet className="h-5 w-5" />
           </span>
           <div>
             <h3 className="text-base font-semibold tracking-tight text-white">
               Two-Stage Seller Settlement
             </h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               Direct Solana payout to your registered seller wallet
             </p>
           </div>
@@ -118,19 +116,19 @@ export function SellerSettlementCard({
 
         {/* Status Pill */}
         {payoutStatus === "PROCESSING" && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold tracking-wider uppercase text-amber-300">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-1 font-mono text-[11px] font-semibold tracking-wider uppercase text-[#38BDF8]">
             <Clock className="h-3.5 w-3.5 animate-pulse" />
             PROCESSING
           </span>
         )}
         {payoutStatus === "SETTLED" && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-semibold tracking-wider uppercase text-emerald-300">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 font-mono text-[11px] font-semibold tracking-wider uppercase text-emerald-300">
             <CheckCircle2 className="h-3.5 w-3.5" />
             SETTLED
           </span>
         )}
         {payoutStatus === "FAILED" && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 text-xs font-semibold tracking-wider uppercase text-red-300">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 font-mono text-[11px] font-semibold tracking-wider uppercase text-rose-300">
             <AlertCircle className="h-3.5 w-3.5" />
             FAILED
           </span>
@@ -140,9 +138,9 @@ export function SellerSettlementCard({
       {/* STATE 1: PROCESSING */}
       {payoutStatus === "PROCESSING" && (
         <div className="space-y-4 text-xs">
-          <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4 text-amber-200">
+          <div className="rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/[0.07] p-4 text-sky-100">
             <p className="leading-relaxed text-xs">
-              <span className="font-semibold text-amber-300">
+              <span className="font-semibold text-[#38BDF8]">
                 Solana Finality Note:
               </span>{" "}
               Buyer delivery confirmation is recorded. Once you verify the{" "}
@@ -152,23 +150,23 @@ export function SellerSettlementCard({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-800 bg-[#030712] p-4">
-              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
+              <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Net {tokenSymbol} Payout
               </span>
-              <strong className="mt-1 block font-mono text-2xl font-bold tabular-nums text-amber-400">
+              <strong className="mt-1 block font-mono text-2xl font-bold tabular-nums text-emerald-400">
                 {formatTokenAmount(totalPayout, tokenSymbol)}
               </strong>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-[#030712] p-4">
+            <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                   Destination Wallet
                 </span>
                 <button
                   type="button"
                   onClick={() => void copyValue(sellerWallet, "addr")}
-                  className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/10 hover:text-amber-300"
+                  className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
                 >
                   {copiedAddress ? (
                     <Check className="h-3 w-3" />
@@ -178,16 +176,15 @@ export function SellerSettlementCard({
                   {copiedAddress ? "Copied" : "Copy"}
                 </button>
               </div>
-              <span className="mt-1.5 block font-mono text-xs text-slate-200">
+              <span className="mt-1.5 block font-mono text-xs text-zinc-200">
                 {shortSolanaAddress(sellerWallet)}
               </span>
             </div>
           </div>
 
-          {/* Payout Signature Block */}
-          <div className="rounded-xl border border-slate-800 bg-[#030712] p-4">
+          <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Settlement Signature
               </span>
               {hasRealSig && releaseSig && (
@@ -195,7 +192,7 @@ export function SellerSettlementCard({
                   <button
                     type="button"
                     onClick={() => void copyValue(releaseSig, "txid")}
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-amber-400 transition-colors hover:bg-amber-500/10 hover:text-amber-300"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
                   >
                     {copiedTxid ? (
                       <Check className="h-3 w-3" />
@@ -208,7 +205,7 @@ export function SellerSettlementCard({
                     href={explorerTxUrl(releaseSig, network)}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-2 py-0.5 text-xs text-zinc-400 transition-colors hover:bg-white/10 hover:text-white"
                   >
                     <ExternalLink className="h-3 w-3" />
                     Solscan
@@ -216,7 +213,7 @@ export function SellerSettlementCard({
                 </div>
               )}
             </div>
-            <p className="mt-1.5 break-all select-all font-mono text-xs text-slate-200">
+            <p className="mt-1.5 break-all select-all font-mono text-xs text-zinc-200">
               {hasRealSig
                 ? releaseSig
                 : "Buyer confirmed release — awaiting vault payout confirmation"}
@@ -248,7 +245,7 @@ export function SellerSettlementCard({
               <p className="text-sm font-semibold text-emerald-300">
                 Funds Settled &amp; Verified in Seller Wallet
               </p>
-              <p className="mt-0.5 text-xs text-emerald-200/80">
+              <p className="mt-0.5 text-xs text-emerald-200/80 font-mono">
                 Settled on{" "}
                 {settledAt
                   ? new Date(settledAt).toLocaleString()
@@ -258,31 +255,31 @@ export function SellerSettlementCard({
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-800 bg-[#030712] p-4">
-              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
+              <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Net {tokenSymbol} Credited
               </span>
               <strong className="mt-1 block font-mono text-2xl font-bold tabular-nums text-emerald-400">
                 {formatTokenAmount(totalPayout, tokenSymbol)}
               </strong>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-[#030712] p-4">
-              <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
+              <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                 Credited To
               </span>
-              <span className="mt-1.5 block font-mono text-xs text-slate-200">
+              <span className="mt-1.5 block font-mono text-xs text-zinc-200">
                 {shortSolanaAddress(sellerWallet)}
               </span>
             </div>
           </div>
 
           {hasRealSig && releaseSig && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#030712] p-4">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#161A22] p-4">
               <div className="min-w-0">
-                <span className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                   Settlement Signature
                 </span>
-                <span className="mt-0.5 block font-mono text-xs text-slate-200 select-all truncate">
+                <span className="mt-0.5 block font-mono text-xs text-zinc-200 select-all truncate">
                   {releaseSig.slice(0, 16)}…{releaseSig.slice(-12)}
                 </span>
               </div>
@@ -290,7 +287,7 @@ export function SellerSettlementCard({
                 href={explorerTxUrl(releaseSig, network)}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex shrink-0 min-h-[32px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-amber-400 transition-colors hover:bg-slate-700 hover:text-amber-300"
+                className="inline-flex shrink-0 min-h-[32px] items-center gap-1.5 rounded-lg border border-white/[0.09] bg-[#11141A] px-3 py-1 text-xs font-medium text-emerald-400 transition-colors hover:border-white/20 hover:text-emerald-300"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Solscan
@@ -303,14 +300,14 @@ export function SellerSettlementCard({
       {/* STATE 3: FAILED */}
       {payoutStatus === "FAILED" && (
         <div className="space-y-4 text-xs">
-          <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-red-200">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-rose-200">
             <div className="flex items-start gap-3">
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
               <div>
-                <p className="text-sm font-semibold text-red-300">
+                <p className="text-sm font-semibold text-rose-300">
                   Solana Payout Broadcast Interrupted
                 </p>
-                <p className="mt-1 text-xs text-red-200/90 leading-relaxed">
+                <p className="mt-1 text-xs text-rose-200/90 leading-relaxed">
                   {payoutError ||
                     "Network timeout broadcasting settlement transaction on Solana."}
                 </p>

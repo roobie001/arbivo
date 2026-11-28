@@ -1,39 +1,46 @@
-@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
 @import "tailwindcss";
 
 :root {
   color-scheme: dark;
-  --background: #030712;
-  --foreground: #f8fafc;
-  --surface: #0f172a;
-  --border-subtle: #1e293b;
-  --muted: #94a3b8;
-  --brand: #eab308;
-  --brand-hover: #ca8a04;
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --bg-canvas: #090B0E;
+  --bg-surface: #11141A;
+  --bg-elevated: #161A22;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --text-primary: #F4F6F8;
+  --text-muted: #94A3B8;
+  --accent-vault: #10B981;
+  --accent-vault-bright: #34D399;
+  --accent-vault-text: #04130D;
+  --accent-devnet: #38BDF8;
+  --accent-dispute: #F43F5E;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-canvas: var(--background);
-  --color-primary-text: var(--foreground);
-  --color-muted-text: var(--muted);
-  --color-surface: var(--surface);
-  --color-border-subtle: var(--border-subtle);
-  --color-brand: var(--brand);
-  --color-brand-hover: var(--brand-hover);
-  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --color-canvas: var(--bg-canvas);
+  --color-primary-text: var(--text-primary);
+  --color-muted-text: var(--text-muted);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-brand: var(--accent-vault);
+  --color-brand-hover: var(--accent-vault-bright);
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
   --animate-step-in: step-in 220ms ease-out;
 
   @keyframes step-in {
-    from { opacity: 0; transform: translateY(6px); }
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
   }
 }
 
-html, body {
+html,
+body {
   min-height: 100%;
   overflow-x: hidden;
   width: 100%;
@@ -41,13 +48,13 @@ html, body {
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans), sans-serif;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  color: #030712;
-  background: var(--brand);
+  color: var(--accent-vault-text);
+  background: var(--accent-vault-bright);
 }

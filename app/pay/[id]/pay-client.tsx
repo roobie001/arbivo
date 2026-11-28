@@ -77,7 +77,6 @@ export function PayClient({ initialOrder }: PayClientProps) {
     void getTokenPrices().then(setPrices);
   }, []);
 
-  // Realtime subscription and fallback polling for instant deposit confirmations
   useEffect(() => {
     let active = true;
 
@@ -260,7 +259,13 @@ export function PayClient({ initialOrder }: PayClientProps) {
         <span className="hidden sm:inline">Protected Checkout</span>
         <span className="sm:hidden">Protected</span>
       </span>
-      <span className="rounded-full border border-slate-800 bg-[#0F172A] px-2.5 py-1 text-xs font-semibold text-amber-400">
+      <span
+        className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
+          network === "devnet"
+            ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+            : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+        }`}
+      >
         {networkLabel}
       </span>
     </div>
@@ -270,9 +275,9 @@ export function PayClient({ initialOrder }: PayClientProps) {
     <PageShell role="buyer" rightSlot={buyerHeaderSlot}>
       {/* Prominent Real-Time On-Chain Deposit Banner */}
       {(toastVerified || (displayedTxid && isPaid)) && (
-        <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 sm:p-5 shadow-lg shadow-emerald-500/5">
+        <div className="mb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:p-5 shadow-lg shadow-emerald-500/5">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/20 text-emerald-400">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/35 bg-emerald-500/20 text-emerald-400">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
@@ -290,7 +295,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
               href={explorerTxUrl(displayedTxid, network)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex shrink-0 min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors"
+              className="inline-flex shrink-0 min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition-colors"
             >
               <span>View on Solscan</span>
               <ExternalLink className="h-3.5 w-3.5" />
@@ -305,19 +310,19 @@ export function PayClient({ initialOrder }: PayClientProps) {
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white leading-tight">
           {order.item_title}
         </h1>
-        <p className="mt-1.5 text-sm sm:text-base text-slate-400">
+        <p className="mt-1.5 text-sm sm:text-base text-zinc-400">
           Sold by{" "}
-          <span className="font-semibold text-slate-200">
+          <span className="font-semibold text-zinc-200">
             {order.seller_name}
           </span>
         </p>
       </div>
 
       {/* Escrow Shield Banner */}
-      <div className="mb-6 flex gap-3.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 sm:p-5 shadow-sm">
-        <ShieldCheck className="h-5 w-5 shrink-0 text-amber-500 mt-0.5" />
-        <div className="text-xs sm:text-sm leading-relaxed text-amber-200">
-          <span className="font-semibold text-amber-300">
+      <div className="mb-6 flex gap-3.5 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.08] p-4 sm:p-5">
+        <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-400 mt-0.5" />
+        <div className="text-xs sm:text-sm leading-relaxed text-emerald-100/90">
+          <span className="font-semibold text-emerald-300">
             {VAULT_NAME} Protected:
           </span>{" "}
           Your {tokenSymbol} payment is verified on {networkLabel}. The seller
@@ -328,29 +333,29 @@ export function PayClient({ initialOrder }: PayClientProps) {
       {/* Order Pricing Card */}
       <div className={`${cardClass} mb-6 p-5 sm:p-6`}>
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
             Total Escrow Due (Item + Delivery)
           </span>
           <div className="text-right">
-            <strong className="block font-mono text-2xl sm:text-3xl font-bold tabular-nums text-amber-500">
+            <strong className="block font-mono text-2xl sm:text-3xl font-bold tabular-nums text-emerald-400">
               {formatTokenAmount(total, tokenSymbol)}
             </strong>
-            <p className="text-xs font-medium text-slate-400 mt-0.5 tabular-nums">
+            <p className="font-mono text-xs font-medium text-zinc-400 mt-0.5 tabular-nums">
               {formatTokenEquivalents(total, tokenSymbol, prices).summary}
             </p>
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-3 text-xs text-slate-400">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3 text-xs text-zinc-400">
           <span>
             Item:{" "}
-            <strong className="font-mono text-slate-200 tabular-nums">
+            <strong className="font-mono text-zinc-200 tabular-nums">
               {formatTokenAmount(Number(order.amount), tokenSymbol)}
             </strong>
           </span>
           <span>
             Delivery Fee:{" "}
-            <strong className="font-mono text-slate-200 tabular-nums">
+            <strong className="font-mono text-zinc-200 tabular-nums">
               {formatTokenAmount(Number(order.delivery_fee), tokenSymbol)}
             </strong>
           </span>
@@ -360,13 +365,13 @@ export function PayClient({ initialOrder }: PayClientProps) {
       {/* Payment Confirmed State */}
       {displayedTxid || isPaid ? (
         <div className={`${cardClass} p-7 text-center`}>
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500 text-[#030712] shadow-lg shadow-amber-500/20">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#10B981] text-[#04130D] shadow-lg shadow-emerald-500/20">
             <Check className="h-7 w-7 stroke-[2.5]" />
           </div>
           <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
             Payment Held in Arbivo Escrow
           </h2>
-          <p className="mt-2 text-sm text-slate-300 leading-relaxed max-w-sm mx-auto">
+          <p className="mt-2 text-sm text-zinc-300 leading-relaxed max-w-sm mx-auto">
             Your {tokenSymbol} deposit has been verified on {networkLabel}. The
             seller has been notified to fulfill your order.
           </p>
@@ -397,7 +402,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
           onSubmit={handlePay}
           className={`${cardClass} space-y-5 p-5 sm:p-7`}
         >
-          <div className="border-b border-slate-800/80 pb-4">
+          <div className="border-b border-white/[0.08] pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base sm:text-lg font-semibold tracking-tight text-white">
                 Contact &amp; Delivery Details
@@ -407,7 +412,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
                 Asymmetric Privacy
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+            <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
               Contact and delivery details remain masked from the seller until
               your Solana escrow deposit is confirmed on-chain.
             </p>
@@ -439,7 +444,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
           <div>
             <label htmlFor="doorstep-address" className={labelClass}>
               Delivery Address or Pickup Point{" "}
-              <span className="font-normal text-slate-400">(Optional)</span>
+              <span className="font-normal text-zinc-500">(Optional)</span>
             </label>
             <input
               id="doorstep-address"
@@ -453,7 +458,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
           <div>
             <label htmlFor="landmark" className={labelClass}>
               Nearest Landmark or Delivery Note{" "}
-              <span className="font-normal text-slate-400">(Optional)</span>
+              <span className="font-normal text-zinc-500">(Optional)</span>
             </label>
             <input
               id="landmark"
@@ -464,12 +469,12 @@ export function PayClient({ initialOrder }: PayClientProps) {
             />
           </div>
 
-          <label className="flex items-center gap-2.5 text-xs text-slate-400 cursor-pointer pt-1">
+          <label className="flex items-center gap-2.5 text-xs text-zinc-400 cursor-pointer pt-1">
             <input
               type="checkbox"
               checked={saveLocally}
               onChange={(e) => setSaveLocally(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-amber-500"
+              className="h-4 w-4 rounded border-white/20 bg-[#090B0E] text-emerald-500 focus:ring-emerald-500"
             />
             Remember my order in local history
           </label>
@@ -477,7 +482,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
           {error && (
             <p
               role="alert"
-              className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-300"
             >
               <TriangleAlert className="h-4 w-4 shrink-0" />
               {error}
@@ -496,13 +501,13 @@ export function PayClient({ initialOrder }: PayClientProps) {
           </button>
 
           {/* 3-Point Escrow Protection Summary */}
-          <div className="mt-6 border-t border-slate-800/80 pt-5">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <div className="mt-6 border-t border-white/[0.08] pt-5">
+            <p className="mb-3 font-mono text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
               Arbivo Buyer Protection Guarantee
             </p>
             <ul className="space-y-3 text-xs">
-              <li className="flex items-start gap-2.5 text-slate-300">
-                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <li className="flex items-start gap-2.5 text-zinc-300">
+                <Shield className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 <div>
                   <span className="font-semibold text-white">
                     1. On-Chain Escrow Vault:
@@ -511,8 +516,8 @@ export function PayClient({ initialOrder }: PayClientProps) {
                   Solana Pay reference key.
                 </div>
               </li>
-              <li className="flex items-start gap-2.5 text-slate-300">
-                <Truck className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+              <li className="flex items-start gap-2.5 text-zinc-300">
+                <Truck className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
                 <div>
                   <span className="font-semibold text-white">
                     2. Delivery Guarantee:
@@ -521,8 +526,8 @@ export function PayClient({ initialOrder }: PayClientProps) {
                   delivery with your PIN.
                 </div>
               </li>
-              <li className="flex items-start gap-2.5 text-slate-300">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <li className="flex items-start gap-2.5 text-zinc-300">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
                 <div>
                   <span className="font-semibold text-white">
                     3. Instant Dispute Freeze:
@@ -539,7 +544,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
       <div className="mt-6 text-center">
         <Link
           href={`/order/${order.id}`}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white"
         >
           View public order status tracker <ArrowRight className="h-3.5 w-3.5" />
         </Link>
