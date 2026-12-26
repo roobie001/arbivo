@@ -8,6 +8,18 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import {
+  Connection,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+} from "@solana/web3.js";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  createTransferCheckedInstruction,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 import { QRCodeSVG } from "qrcode.react";
 import {
   AlertTriangle,
@@ -26,10 +38,19 @@ import {
   buildSolanaPayUrl,
   formatSolanaPayAmount,
   getSolanaNetworkLabel,
+  getSolanaRpcUrl,
+  getUsdcMint,
+  isValidSolanaAddress,
   isValidSolanaSignature,
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
+  shortSolanaAddress,
+  USDC_DECIMALS,
 } from "@/lib/solana";
+import {
+  getBrowserSolanaProvider,
+  signBuyerWalletProof,
+} from "@/lib/browser-wallet";
 import {
   formatTokenAmount,
   formatTokenEquivalents,
@@ -37,7 +58,11 @@ import {
   type TokenPrices,
 } from "@/lib/format";
 import { getOrderBuyerKey } from "@/lib/storage";
-import { inputClass, primaryButtonClass } from "@/lib/ui";
+import {
+  inputClass,
+  primaryButtonClass,
+  secondaryButtonClass,
+} from "@/lib/ui";
 
 type CheckoutTab = "scan" | "manual";
 
@@ -46,6 +71,7 @@ export function SolanaCheckoutModal({
   order,
   amount,
   buyerKey,
+  onBuyerWalletVerified,
   onClose,
   onPaymentSubmitted,
 }: {
@@ -53,6 +79,7 @@ export function SolanaCheckoutModal({
   order: EscrowOrder;
   amount: number;
   buyerKey?: string | null;
+  onBuyerWalletVerified?: (wallet: string) => void;
   onClose: () => void;
   onPaymentSubmitted: (signature: string) => void;
 }) {
@@ -72,6 +99,20 @@ export function SolanaCheckoutModal({
   const [pollError, setPollError] = useState<string | null>(null);
   const [checkingNow, setCheckingNow] = useState(false);
   const [verifiedSig, setVerifiedSig] = useState<string | null>(null);
+  const [provenWallet, setProvenWallet] = useState<string | null>(
+    order.buyer_wallet ?? null
+  );
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [submittedWalletTx, setSubmittedWalletTx] = useState<string | null>(
+    null
+  );
+
+  const hasBrowserWallet = useSyncExternalStore(
+    () => () => undefined,
+    () => Boolean(getBrowserSolanaProvider()),
+    () => false
+  );
 
   const inFlightRef = useRef(false);
   const redirectedRef = useRef(false);
@@ -163,7 +204,7 @@ export function SolanaCheckoutModal({
       if (!res.ok) {
         setPollError(
           data?.error ||
-            `Verification check failed (HTTP ${res.status}). Retrying automatically…`
+          `Verification check failed (HTTP ${res.status}). Retrying automatically…`
         );
         return;
       }
@@ -287,7 +328,7 @@ export function SolanaCheckoutModal({
       ) {
         throw new Error(
           data?.error ||
-            `Unable to verify transaction on Solana (HTTP ${response.status}).`
+          `Unable to verify transaction on Solana (HTTP ${response.status}).`
         );
       }
 
@@ -298,6 +339,172 @@ export function SolanaCheckoutModal({
       );
     } finally {
       setVerifyingSig(false);
+    }
+  }
+
+  async function ensureProvenWallet(): Promise<string> {
+    const provider = getBrowserSolanaProvider();
+    if (!provider) {
+      throw new Error("No browser Solana wallet detected.");
+    }
+
+    const proof = await signBuyerWalletProof(provider, order.id);
+    if (provenWallet && provenWallet !== proof.buyerWallet) {
+      throw new Error(
+        `This order is already bound to verified wallet ${shortSolanaAddress(provenWallet)}.`
+      );
+    }
+
+    if (!provenWallet) {
+      const resolvedBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
+      const res = await fetch(
+        `/api/orders/${encodeURIComponent(order.id)}/buyer-wallet`,
+        {
+          method: "POST",
+          credentials: "include",
+          headers: {
+            "content-type": "application/json",
+            ...(resolvedBuyerKey
+              ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+              : {}),
+          },
+          body: JSON.stringify({
+            buyer_wallet: proof.buyerWallet,
+            signature: proof.signatureBase64,
+            ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
+          }),
+        }
+      );
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        buyer_wallet?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.success || !data.buyer_wallet) {
+        throw new Error(
+          data?.error || "Failed to bind verified buyer wallet."
+        );
+      }
+      setProvenWallet(data.buyer_wallet);
+      onBuyerWalletVerified?.(data.buyer_wallet);
+    }
+
+    return proof.buyerWallet;
+  }
+
+  async function handleVerifyWalletOnly() {
+    setWalletError(null);
+    setWalletBusy(true);
+    try {
+      await ensureProvenWallet();
+    } catch (err) {
+      setWalletError(
+        err instanceof Error
+          ? err.message
+          : "Wallet verification was cancelled."
+      );
+    } finally {
+      setWalletBusy(false);
+    }
+  }
+
+  async function handlePayWithConnectedWallet() {
+    setWalletError(null);
+    const provider = getBrowserSolanaProvider();
+    if (!provider) {
+      setWalletError("No browser Solana wallet detected.");
+      return;
+    }
+
+    setWalletBusy(true);
+    try {
+      const walletAddr = await ensureProvenWallet();
+      const buyerPubkey = new PublicKey(walletAddr);
+      const vaultPubkey = new PublicKey(order.escrow_vault_address);
+      const connection = new Connection(getSolanaRpcUrl(network), "confirmed");
+
+      const tx = new Transaction();
+      let transferIx;
+
+      if (tokenSymbol === "SOL") {
+        const lamports = Math.round(amount * LAMPORTS_PER_SOL);
+        transferIx = SystemProgram.transfer({
+          fromPubkey: buyerPubkey,
+          toPubkey: vaultPubkey,
+          lamports,
+        });
+      } else {
+        const mintPubkey = new PublicKey(getUsdcMint(network));
+        const buyerAta = getAssociatedTokenAddressSync(mintPubkey, buyerPubkey);
+        const vaultAta = getAssociatedTokenAddressSync(
+          mintPubkey,
+          vaultPubkey,
+          true
+        );
+        const rawAmount = BigInt(Math.round(amount * 10 ** USDC_DECIMALS));
+
+        tx.add(
+          createAssociatedTokenAccountIdempotentInstruction(
+            buyerPubkey,
+            vaultAta,
+            vaultPubkey,
+            mintPubkey
+          )
+        );
+        transferIx = createTransferCheckedInstruction(
+          buyerAta,
+          mintPubkey,
+          vaultAta,
+          buyerPubkey,
+          rawAmount,
+          USDC_DECIMALS
+        );
+      }
+
+      // Attach order's Solana Pay reference_pubkey as non-signer read-only account key
+      if (order.reference_pubkey && isValidSolanaAddress(order.reference_pubkey)) {
+        transferIx.keys.push({
+          pubkey: new PublicKey(order.reference_pubkey.trim()),
+          isSigner: false,
+          isWritable: false,
+        });
+      }
+
+      tx.add(transferIx);
+
+      const { blockhash } = await connection.getLatestBlockhash("confirmed");
+      tx.recentBlockhash = blockhash;
+      tx.feePayer = buyerPubkey;
+
+      let sentSig = "";
+      if (provider.signAndSendTransaction) {
+        const res = await provider.signAndSendTransaction(tx);
+        sentSig = typeof res === "string" ? res : res?.signature || "";
+      } else if (provider.signTransaction) {
+        const signed = await provider.signTransaction(tx);
+        sentSig = await connection.sendRawTransaction(signed.serialize(), {
+          skipPreflight: false,
+        });
+      } else {
+        throw new Error(
+          "Connected wallet cannot sign transactions. Use Solana Pay QR or Manual Transfer."
+        );
+      }
+
+      if (sentSig) {
+        setSubmittedWalletTx(sentSig);
+      }
+      window.setTimeout(() => {
+        void pollVerification();
+      }, 1500);
+    } catch (err) {
+      setWalletError(
+        err instanceof Error
+          ? err.message
+          : "Wallet transfer failed or was cancelled."
+      );
+    } finally {
+      setWalletBusy(false);
     }
   }
 
@@ -334,11 +541,10 @@ export function SolanaCheckoutModal({
                 Arbivo Solana Checkout
               </span>
               <span
-                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                  network === "devnet"
-                    ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                    : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
-                }`}
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold ${network === "devnet"
+                  ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                  : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+                  }`}
               >
                 {networkLabel}
               </span>
@@ -407,11 +613,10 @@ export function SolanaCheckoutModal({
                     setTab(id);
                     setVerifyError(null);
                   }}
-                  className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-2 text-xs font-semibold transition-colors ${
-                    tab === id
-                      ? "bg-[#10B981] text-[#04130D] shadow-sm"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
+                  className={`flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-2 text-xs font-semibold transition-colors ${tab === id
+                    ? "bg-[#10B981] text-[#04130D] shadow-sm"
+                    : "text-zinc-400 hover:text-white"
+                    }`}
                 >
                   <Icon className="h-4 w-4 shrink-0" />
                   <span>{label}</span>
@@ -440,11 +645,10 @@ export function SolanaCheckoutModal({
                     <p className="mt-3.5 text-xs sm:text-sm font-medium text-zinc-300">
                       Scan with Phantom, Solflare, or Seeker on{" "}
                       <span
-                        className={`font-semibold ${
-                          network === "devnet"
-                            ? "text-[#38BDF8]"
-                            : "text-emerald-400"
-                        }`}
+                        className={`font-semibold ${network === "devnet"
+                          ? "text-[#38BDF8]"
+                          : "text-emerald-400"
+                          }`}
                       >
                         {networkLabel}
                       </span>
@@ -459,10 +663,76 @@ export function SolanaCheckoutModal({
                         Open in Solana Wallet (Phantom / Solflare / Seeker)
                       </span>
                     </a>
+
+                    {mounted && hasBrowserWallet && (
+                      <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3 text-left">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-emerald-300">
+                            {provenWallet
+                              ? `Verified Wallet: ${shortSolanaAddress(provenWallet)}`
+                              : "Browser Wallet Detected (Includes Reference Key)"}
+                          </span>
+                          {!provenWallet && (
+                            <button
+                              type="button"
+                              onClick={() => void handleVerifyWalletOnly()}
+                              disabled={walletBusy}
+                              className="text-[11px] font-semibold text-zinc-300 underline hover:text-white disabled:opacity-50"
+                            >
+                              Verify Wallet Only
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handlePayWithConnectedWallet()}
+                          disabled={walletBusy}
+                          className={`${secondaryButtonClass} w-full py-2.5 text-xs border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/15`}
+                        >
+                          {walletBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                          )}
+                          <span>
+                            {walletBusy
+                              ? "Awaiting Wallet Signature…"
+                              : `Pay ${exactAmountStr} ${tokenSymbol} with Connected Wallet`}
+                          </span>
+                        </button>
+                        {submittedWalletTx && (
+                          <p className="font-mono text-[11px] text-emerald-300">
+                            Submitted tx {submittedWalletTx.slice(0, 10)}…
+                            Waiting for on-chain confirmation.
+                          </p>
+                        )}
+                        {walletError && (
+                          <p
+                            role="alert"
+                            className="text-[11px] text-rose-300"
+                          >
+                            {walletError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <p className="mt-2.5 text-xs text-zinc-400">
                       {network === "devnet"
                         ? "Ensure Developer Mode -> Solana Devnet is active in your wallet."
                         : "Ensure your wallet is set to Solana Mainnet."}
+                    </p>
+                    <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+                      If your mobile wallet strips the Solana Pay reference key
+                      and does not auto-detect within ~10s, use{" "}
+                      <button
+                        type="button"
+                        onClick={() => setTab("manual")}
+                        className="font-semibold text-emerald-400 underline hover:text-emerald-300"
+                      >
+                        Manual Transfer
+                      </button>{" "}
+                      to paste your transaction signature.
                     </p>
                   </>
                 ) : (

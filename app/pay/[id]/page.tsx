@@ -45,6 +45,7 @@ async function getOrder(id: string): Promise<EscrowOrder | null> {
       ...data,
       delivery_notes: null,
       seller_phone: "",
+      buyer_wallet: null,
       buyer_address: null,
       buyer_name: null,
       buyer_phone: null,

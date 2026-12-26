@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   Check,
   ExternalLink,
   EyeOff,
+  Loader2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -22,7 +23,12 @@ import {
   isValidSolanaSignature,
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
+  shortSolanaAddress,
 } from "@/lib/solana";
+import {
+  getBrowserSolanaProvider,
+  signBuyerWalletProof,
+} from "@/lib/browser-wallet";
 import {
   formatTokenAmount,
   formatTokenEquivalents,
@@ -69,14 +75,25 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const [error, setError] = useState<string | null>(null);
   const [txid, setTxid] = useState<string | null>(
     initialOrder.deposit_txid ||
-      initialOrder.fund_txid ||
-      (initialOrder.status !== "PENDING_PAYMENT" ? "confirmed" : null)
+    initialOrder.fund_txid ||
+    (initialOrder.status !== "PENDING_PAYMENT" ? "confirmed" : null)
   );
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [toastVerified, setToastVerified] = useState(false);
   const [prices, setPrices] = useState<TokenPrices | null>(null);
   const [buyerKey, setBuyerKey] = useState<string | null>(() =>
     getOrderBuyerKey(initialOrder.id)
+  );
+  const [walletProof, setWalletProof] = useState<{
+    buyerWallet: string;
+    signatureBase64: string;
+  } | null>(null);
+  const [verifyingWallet, setVerifyingWallet] = useState(false);
+
+  const hasBrowserWallet = useSyncExternalStore(
+    () => () => undefined,
+    () => Boolean(getBrowserSolanaProvider()),
+    () => false
   );
 
   const network = normalizeSolanaNetwork(order.network);
@@ -136,6 +153,28 @@ export function PayClient({ initialOrder }: PayClientProps) {
       window.clearInterval(interval);
     };
   }, [buyerKey, order.id]);
+
+  async function handleConnectAndProveWallet() {
+    setError(null);
+    const provider = getBrowserSolanaProvider();
+    if (!provider) {
+      setError("No browser Solana wallet detected. Use Manual Transfer after submitting.");
+      return;
+    }
+    setVerifyingWallet(true);
+    try {
+      const proof = await signBuyerWalletProof(provider, order.id);
+      setWalletProof(proof);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Wallet signature verification was cancelled."
+      );
+    } finally {
+      setVerifyingWallet(false);
+    }
+  }
 
   async function handlePay(event: FormEvent) {
     event.preventDefault();
@@ -204,6 +243,41 @@ export function PayClient({ initialOrder }: PayClientProps) {
         saveOrderBuyerKey(order.id, activeKey);
       }
 
+      if (walletProof && !order.buyer_wallet && activeKey) {
+        const walletRes = await fetch(
+          `/api/orders/${encodeURIComponent(order.id)}/buyer-wallet`,
+          {
+            method: "POST",
+            credentials: "include",
+            headers: {
+              "content-type": "application/json",
+              "x-arbivo-buyer-key": activeKey,
+            },
+            body: JSON.stringify({
+              buyer_wallet: walletProof.buyerWallet,
+              signature: walletProof.signatureBase64,
+              buyerKey: activeKey,
+            }),
+          }
+        );
+        const walletJson = (await walletRes.json().catch(() => null)) as {
+          success?: boolean;
+          buyer_wallet?: string;
+          error?: string;
+        } | null;
+        if (walletRes.ok && walletJson?.buyer_wallet) {
+          setOrder((prev) => ({
+            ...prev,
+            buyer_wallet: walletJson.buyer_wallet,
+          }));
+        } else if (!walletRes.ok) {
+          setError(
+            walletJson?.error || "Could not verify wallet ownership on order."
+          );
+          return;
+        }
+      }
+
       saveRecentDeal({
         id: order.id,
         item_title: order.item_title,
@@ -270,11 +344,10 @@ export function PayClient({ initialOrder }: PayClientProps) {
         <span className="sm:hidden">Protected</span>
       </span>
       <span
-        className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
-          network === "devnet"
-            ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-            : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
-        }`}
+        className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${network === "devnet"
+          ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+          : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+          }`}
       >
         {networkLabel}
       </span>
@@ -479,6 +552,46 @@ export function PayClient({ initialOrder }: PayClientProps) {
             />
           </div>
 
+          {hasBrowserWallet && (
+            <div className="rounded-xl border border-white/[0.08] bg-[#161A22] p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">
+                    Verify Solana Wallet{" "}
+                    <span className="font-normal text-zinc-400">
+                      (Optional — Enables Auto-Detection)
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    {walletProof || order.buyer_wallet
+                      ? `Proven wallet: ${shortSolanaAddress(walletProof?.buyerWallet || order.buyer_wallet || "")}`
+                      : "Sign a free message with Phantom or Solflare to link your sending wallet."}
+                  </p>
+                </div>
+                {walletProof || order.buyer_wallet ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300">
+                    <Check className="h-3 w-3" />
+                    Verified
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectAndProveWallet()}
+                    disabled={verifyingWallet}
+                    className={`${secondaryButtonClass} shrink-0 px-3 py-1.5 text-xs`}
+                  >
+                    {verifyingWallet ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    Connect &amp; Sign
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <label className="flex items-center gap-2.5 text-xs text-zinc-400 cursor-pointer pt-1">
             <input
               type="checkbox"
@@ -566,6 +679,9 @@ export function PayClient({ initialOrder }: PayClientProps) {
           order={order}
           amount={total}
           buyerKey={buyerKey}
+          onBuyerWalletVerified={(wallet) =>
+            setOrder((prev) => ({ ...prev, buyer_wallet: wallet }))
+          }
           onClose={() => setCheckoutOpen(false)}
           onPaymentSubmitted={(sig) => recordFunding(sig)}
         />

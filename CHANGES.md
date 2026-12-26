@@ -87,12 +87,26 @@ Base commit on `main`: `f289952`
   - `components/SellerSettlementCard.tsx`
   - `components/SellerDashboard.tsx`
 
-### Fix 7 — Remove Vault Fallback Scan & Harden Manual Payment Verification (`fae159d`)
+### Fix 7 — Remove Permissive Fallback, Add Proven `buyer_wallet` Guarded Fallback & Wallet Transfer (`fae159d` + follow-up)
 - **What changed:**
-  - Removed the `GET /api/orders/[id]/verify-payment` shared-vault fallback scan (`findVaultRecentConfirmedSignatures`, `expectedReference: null`); auto-polling now strictly matches each order's unique `reference_pubkey`.
-  - Hardened manual `POST /api/orders/[id]/verify-payment`: enforces configured vault destination match, exact transferred amount match (`1e-6` SOL / `1e-5` USDC epsilon), `blockTime` recency (`>= order.created_at - 120s`), and transaction signer match against any known buyer wallet on the order, while retaining the `deposit_txid` / `fund_txid` replay guard.
+  - Removed the permissive `GET /api/orders/[id]/verify-payment` shared-vault fallback scan (`expectedReference: null` without sender attribution).
+  - Added optional `signMessage`-proven `buyer_wallet` binding via `POST /api/orders/[id]/buyer-wallet` (`buyer_secret_key` required, set only once while `PENDING_PAYMENT`, verified server-side via Ed25519 signature over `Order ID` + `Wallet`).
+  - `GET /api/orders/[id]/verify-payment` uses a **signer-bound** fallback scan ONLY when `buyer_wallet` is proven on the order: requires signer `=== buyer_wallet`, destination `=== vault`, exact order amount/token, `blockTime >= order.created_at`, and credits ONLY the oldest matching open order if multiple match, while keeping the unique `deposit_txid` replay guard.
+  - Updated Tab 1 of `SolanaCheckoutModal` to build and sign SOL/USDC transfers directly through the connected browser wallet (`window.phantom?.solana` / `window.solflare` / `window.solana`) with `order.reference_pubkey` explicitly attached, while preserving the QR code, `solana:` deep link, and a clear fallback prompt to the **Manual Transfer** tab.
+  - Hardened manual `POST /api/orders/[id]/verify-payment`: enforces configured vault destination match, exact transferred amount match (`1e-6` SOL / `1e-5` USDC epsilon), `blockTime` recency (`>= order.created_at - 120s`), and transaction signer match against `buyer_wallet` (if set), while retaining the `deposit_txid` / `fund_txid` replay guard.
 - **Files changed:**
+  - `lib/wallet-proof.ts`
+  - `lib/browser-wallet.ts`
+  - `lib/server-auth.ts`
+  - `lib/supabase.ts`
+  - `supabase/schema.sql`
+  - `supabase/migrations/20261226_04_buyer_wallet.sql`
+  - `app/api/orders/[id]/buyer-wallet/route.ts`
   - `app/api/orders/[id]/verify-payment/route.ts`
+  - `app/api/orders/[id]/status/route.ts`
+  - `app/pay/[id]/page.tsx`
+  - `app/pay/[id]/pay-client.tsx`
+  - `components/solana-checkout-modal.tsx`
 
 ### Fix 8 — Delete Unused Legacy Routes (`2108250`)
 - **What changed:** Confirmed zero callers for `/api/escrow/status` across `app/`, `components/`, and `lib/` and deleted `app/api/escrow/status/route.ts`.
@@ -141,8 +155,9 @@ Run these against your Supabase PostgreSQL database in the following sequence:
 
 1. `supabase/migrations/20261226_01_buyer_secret_key.sql` — adds `buyer_secret_key` + unique index on `escrow_order_secrets` (safe to run **before** deploying the app).
 2. `supabase/migrations/20261226_03_seller_token_hash.sql` — adds `seller_token_hash`, backfills SHA-256 hashes from existing `seller_secret_token` rows, and makes `seller_secret_token` nullable (run **before** deploying the app so existing sellers keep working immediately).
-3. `supabase/migrations/20261226_02_lock_rls_policies.sql` — drops all anon `UPDATE` and public `SELECT` policies and revokes `anon`/`authenticated` table grants (run **after or concurrently with** deploying the updated API/frontend routes so old browser builds don't lose table reads prematurely).
-4. **Planned later migration (Phase 2 cleanup):** `supabase/migrations/20261227_drop_seller_secret_token.sql` — run **only after** deploying the updated code and verifying all `sellers` rows have a populated `seller_token_hash`. Permanently drops plaintext `sellers.seller_secret_token`.
+3. `supabase/migrations/20261226_04_buyer_wallet.sql` — adds `buyer_wallet` + index on `escrow_orders` (safe to run **before** deploying the app).
+4. `supabase/migrations/20261226_02_lock_rls_policies.sql` — drops all anon `UPDATE` and public `SELECT` policies and revokes `anon`/`authenticated` table grants (run **after or concurrently with** deploying the updated API/frontend routes so old browser builds don't lose table reads prematurely).
+5. **Planned later migration (Phase 2 cleanup):** `supabase/migrations/20261227_drop_seller_secret_token.sql` — run **only after** deploying the updated code and verifying all `sellers` rows have a populated `seller_token_hash`. Permanently drops plaintext `sellers.seller_secret_token`.
 
 *(For brand-new databases, `supabase/schema.sql` already includes all tables, indexes, and locked-down RLS policies.)*
 

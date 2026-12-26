@@ -32,6 +32,7 @@ create table if not exists escrow_orders (
   token_symbol text not null default 'USDC'
     check (token_symbol in ('USDC', 'SOL')),
   reference_pubkey text,
+  buyer_wallet text,
   buyer_address text,
   buyer_name text,
   buyer_phone text,
@@ -72,6 +73,10 @@ create unique index if not exists idx_escrow_orders_deposit_txid
 create index if not exists idx_escrow_orders_reference_pubkey
   on escrow_orders (reference_pubkey)
   where reference_pubkey is not null;
+
+create index if not exists idx_escrow_orders_buyer_wallet_open
+  on escrow_orders (buyer_wallet, created_at)
+  where buyer_wallet is not null;
 
 create index if not exists idx_escrow_dispute_messages_order_id
   on escrow_dispute_messages (order_id, created_at);

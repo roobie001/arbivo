@@ -11,6 +11,7 @@ import {
 } from "@/lib/solana";
 import {
   findPaymentSignaturesByReference,
+  findVaultRecentConfirmedSignatures,
   verifySolanaEscrowDeposit,
 } from "@/lib/solana-verifier";
 import { authenticateOrderActor } from "@/lib/server-auth";
@@ -185,7 +186,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   const { data: order, error } = await admin
     .from("escrow_orders")
     .select(
-      "id, status, amount, delivery_fee, network, token_symbol, reference_pubkey, escrow_vault_address, deposit_txid, fund_txid, funded_at, confirmations, created_at"
+      "id, status, amount, delivery_fee, network, token_symbol, reference_pubkey, escrow_vault_address, buyer_wallet, deposit_txid, fund_txid, funded_at, confirmations, created_at"
     )
     .eq("id", id)
     .maybeSingle();
@@ -256,8 +257,9 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   }
 
   let lastRpcError: string | undefined;
+  const checkedSigs = new Set<string>();
 
-  // Strictly match each order by its own Solana Pay reference_pubkey (no vault fallback scan)
+  // 1. Primary lookup: match by order's unique Solana Pay reference_pubkey
   if (order.reference_pubkey) {
     const refLookup = await findPaymentSignaturesByReference(
       order.reference_pubkey,
@@ -267,6 +269,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
     if (refLookup.rpcError) lastRpcError = refLookup.rpcError;
 
     for (const signature of refLookup.signatures) {
+      checkedSigs.add(signature);
       const verifyResult = await verifySolanaEscrowDeposit({
         signature,
         network,
@@ -282,6 +285,121 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         Math.abs(verifyResult.actualAmount - totalAmount) <= amountEpsilon
       ) {
         return recordVerifiedDeposit(id, signature);
+      }
+    }
+  }
+
+  // 2. Signer-bound fallback scan: ONLY when buyer_wallet has been proven via signMessage
+  const provenBuyerWallet =
+    typeof order.buyer_wallet === "string" &&
+    isValidSolanaAddress(order.buyer_wallet.trim())
+      ? order.buyer_wallet.trim()
+      : null;
+
+  if (provenBuyerWallet && order.created_at) {
+    const orderCreatedSec = Math.floor(
+      new Date(order.created_at).getTime() / 1000
+    );
+    const vaultLookup = await findVaultRecentConfirmedSignatures(
+      expectedVaultAddress,
+      network,
+      orderCreatedSec,
+      15
+    );
+    if (vaultLookup.rpcError && !lastRpcError) {
+      lastRpcError = vaultLookup.rpcError;
+    }
+
+    const candidateSigs = vaultLookup.signatures.filter(
+      (sig) => !checkedSigs.has(sig) && isValidSolanaSignature(sig)
+    );
+
+    if (candidateSigs.length > 0) {
+      const sigList = candidateSigs.join(",");
+      const { data: usedRows } = await admin
+        .from("escrow_orders")
+        .select("deposit_txid, fund_txid")
+        .or(`deposit_txid.in.(${sigList}),fund_txid.in.(${sigList})`);
+
+      const usedSet = new Set<string>();
+      for (const row of usedRows ?? []) {
+        if (row.deposit_txid) usedSet.add(row.deposit_txid);
+        if (row.fund_txid) usedSet.add(row.fund_txid);
+      }
+
+      // Load all open orders for the same proven buyer wallet, oldest first
+      const { data: openOrdersForWallet } = await admin
+        .from("escrow_orders")
+        .select("id, amount, delivery_fee, network, token_symbol, created_at")
+        .eq("buyer_wallet", provenBuyerWallet)
+        .eq("network", network)
+        .eq("token_symbol", tokenSymbol)
+        .in("status", ["PENDING_PAYMENT", "AWAITING_PAYMENT"])
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true });
+
+      const connection = new Connection(getSolanaRpcUrl(network), "confirmed");
+
+      for (const sig of candidateSigs) {
+        if (usedSet.has(sig)) continue;
+
+        let parsedTx = null;
+        try {
+          parsedTx = await connection.getParsedTransaction(sig, {
+            maxSupportedTransactionVersion: 0,
+            commitment: "confirmed",
+          });
+        } catch {
+          continue;
+        }
+
+        if (!parsedTx || parsedTx.meta?.err !== null) continue;
+        if (!parsedTx.blockTime || parsedTx.blockTime < orderCreatedSec) {
+          continue;
+        }
+
+        const signers = parsedTx.transaction.message.accountKeys
+          .filter((k) => k.signer)
+          .map((k) => k.pubkey.toBase58());
+        if (!signers.includes(provenBuyerWallet)) {
+          continue;
+        }
+
+        const verifyResult = await verifySolanaEscrowDeposit({
+          signature: sig,
+          network,
+          tokenSymbol,
+          expectedVaultAddress,
+          expectedAmount: totalAmount,
+          expectedReference: null,
+        });
+
+        if (
+          !verifyResult.verified ||
+          verifyResult.actualAmount === undefined ||
+          Math.abs(verifyResult.actualAmount - totalAmount) > amountEpsilon
+        ) {
+          continue;
+        }
+
+        // If more than one open order for the same wallet and amount matches, credit oldest ONLY
+        const matchingOpen = (openOrdersForWallet ?? []).filter((openOrd) => {
+          const openTotal =
+            Number(openOrd.amount) + Number(openOrd.delivery_fee || 0);
+          const openCreatedSec = openOrd.created_at
+            ? Math.floor(new Date(openOrd.created_at).getTime() / 1000)
+            : Number.MAX_SAFE_INTEGER;
+          return (
+            openCreatedSec <= parsedTx.blockTime! &&
+            Math.abs(openTotal - verifyResult.actualAmount!) <= amountEpsilon
+          );
+        });
+
+        if (matchingOpen.length > 0 && matchingOpen[0].id !== id) {
+          continue;
+        }
+
+        return recordVerifiedDeposit(id, sig);
       }
     }
   }
@@ -380,7 +498,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const { data: order, error: fetchError } = await admin
     .from("escrow_orders")
     .select(
-      "id, status, amount, delivery_fee, network, token_symbol, escrow_vault_address, deposit_txid, fund_txid, delivery_notes, created_at"
+      "id, status, amount, delivery_fee, network, token_symbol, escrow_vault_address, buyer_wallet, deposit_txid, fund_txid, delivery_notes, created_at"
     )
     .eq("id", id)
     .maybeSingle();
@@ -472,8 +590,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         success: false,
         error:
           verifyResult.reason ||
-          `Unable to verify this transaction signature on ${
-            network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
+          `Unable to verify this transaction signature on ${network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
           }.`,
       },
       { status: 400 }
@@ -530,11 +647,14 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     const { metadata } = parseOrderMetadata(order.delivery_notes);
     const metaRecord = metadata as Record<string, unknown>;
     const candidateBuyerWallet =
-      typeof metaRecord.buyer_wallet === "string"
-        ? metaRecord.buyer_wallet.trim()
-        : typeof metaRecord.buyer_wallet_address === "string"
-        ? metaRecord.buyer_wallet_address.trim()
-        : null;
+      typeof order.buyer_wallet === "string" &&
+      isValidSolanaAddress(order.buyer_wallet.trim())
+        ? order.buyer_wallet.trim()
+        : typeof metaRecord.buyer_wallet === "string"
+          ? metaRecord.buyer_wallet.trim()
+          : typeof metaRecord.buyer_wallet_address === "string"
+            ? metaRecord.buyer_wallet_address.trim()
+            : null;
 
     if (candidateBuyerWallet && isValidSolanaAddress(candidateBuyerWallet)) {
       const signers = parsedTx.transaction.message.accountKeys

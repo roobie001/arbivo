@@ -1,6 +1,49 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  timingSafeEqual,
+  verify as verifySignature,
+} from "node:crypto";
+import { PublicKey } from "@solana/web3.js";
 import type { NextRequest, NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { buildBuyerWalletProofMessage } from "@/lib/wallet-proof";
+
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+export function verifyBuyerWalletProof({
+  orderId,
+  buyerWallet,
+  signatureBase64,
+}: {
+  orderId: string;
+  buyerWallet: string;
+  signatureBase64: string;
+}): boolean {
+  try {
+    const pubkey = new PublicKey(buyerWallet.trim());
+    const sigBytes = Buffer.from(signatureBase64.trim(), "base64");
+    if (sigBytes.length !== 64) return false;
+
+    const spkiDer = Buffer.concat([
+      ED25519_SPKI_PREFIX,
+      Buffer.from(pubkey.toBytes()),
+    ]);
+    const keyObject = createPublicKey({
+      key: spkiDer,
+      format: "der",
+      type: "spki",
+    });
+
+    const messageBytes = Buffer.from(
+      buildBuyerWalletProofMessage(orderId, buyerWallet),
+      "utf8"
+    );
+    return verifySignature(null, messageBytes, keyObject, sigBytes);
+  } catch {
+    return false;
+  }
+}
 
 export function safeEqual(actual: unknown, expected: string): boolean {
   if (typeof actual !== "string" || !expected) return false;

@@ -66,6 +66,7 @@ export type EscrowOrder = {
   network?: "devnet" | "mainnet-beta";
   token_symbol?: "USDC" | "SOL";
   reference_pubkey?: string | null;
+  buyer_wallet?: string | null;
   buyer_address: string | null;
   buyer_name: string | null;
   buyer_phone: string | null;

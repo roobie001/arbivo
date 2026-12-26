@@ -45,7 +45,7 @@ export async function GET(
   const { data, error } = await admin
     .from("escrow_orders")
     .select(
-      "id, item_title, amount, delivery_fee, delivery_notes, seller_name, seller_phone, seller_id, vendor_address, seller_wallet_address, escrow_vault_address, network, token_symbol, reference_pubkey, buyer_address, buyer_name, buyer_phone, fund_txid, deposit_txid, release_txid, paid_at, funded_at, confirmations, status, created_at"
+      "id, item_title, amount, delivery_fee, delivery_notes, seller_name, seller_phone, seller_id, vendor_address, seller_wallet_address, escrow_vault_address, network, token_symbol, reference_pubkey, buyer_wallet, buyer_address, buyer_name, buyer_phone, fund_txid, deposit_txid, release_txid, paid_at, funded_at, confirmations, status, created_at"
     )
     .eq("id", id)
     .maybeSingle();
@@ -82,16 +82,22 @@ export async function GET(
     );
   }
 
-  // Asymmetric privacy: mask buyer PII from seller until deposit is confirmed
+  // Asymmetric privacy: mask buyer PII from seller until deposit is confirmed,
+  // and keep verified buyer_wallet scoped to buyer mode.
   const isPending =
     data.status === "PENDING_PAYMENT" || data.status === "AWAITING_PAYMENT";
   const scopedOrder =
-    actor.role === "seller" && isPending
+    actor.role === "seller"
       ? {
           ...data,
-          buyer_name: null,
-          buyer_phone: null,
-          buyer_address: null,
+          buyer_wallet: null,
+          ...(isPending
+            ? {
+                buyer_name: null,
+                buyer_phone: null,
+                buyer_address: null,
+              }
+            : {}),
         }
       : data;
 
