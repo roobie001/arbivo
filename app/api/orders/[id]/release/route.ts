@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import {
+  getArbivoVaultAddress,
   isValidSolanaSignature,
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
 } from "@/lib/solana";
+import { verifySolanaEscrowDeposit } from "@/lib/solana-verifier";
 import {
   disburseSolanaVaultPayout,
   isVaultPayoutConfigured,
@@ -54,7 +56,7 @@ export async function POST(
     const { data: order, error } = await admin
       .from("escrow_orders")
       .select(
-        "id, status, vendor_address, seller_wallet_address, amount, delivery_fee, network, token_symbol, release_txid, delivery_notes"
+        "id, status, vendor_address, seller_wallet_address, escrow_vault_address, amount, delivery_fee, network, token_symbol, deposit_txid, fund_txid, release_txid, delivery_notes"
       )
       .eq("id", id)
       .maybeSingle();
@@ -103,6 +105,80 @@ export async function POST(
     if (order.status !== "DISPATCHED") {
       return NextResponse.json(
         { success: false, error: "Only dispatched orders can be released." },
+        { status: 409 }
+      );
+    }
+
+    // Verify confirmed on-chain deposit matches expected order amount before claiming/releasing.
+    const depositSig = order.deposit_txid || order.fund_txid;
+    if (!depositSig || !isValidSolanaSignature(depositSig)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Cannot release funds: no confirmed on-chain deposit signature is recorded on this order.",
+        },
+        { status: 409 }
+      );
+    }
+
+    let expectedVaultAddress: string;
+    try {
+      expectedVaultAddress = getArbivoVaultAddress();
+    } catch (err) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Escrow vault address is not configured.",
+        },
+        { status: 500 }
+      );
+    }
+
+    if (
+      order.escrow_vault_address &&
+      order.escrow_vault_address !== expectedVaultAddress
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Order escrow vault address does not match the configured Arbivo vault.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const expectedNetwork = normalizeSolanaNetwork(order.network);
+    const expectedToken = normalizeTokenSymbol(order.token_symbol);
+    const expectedTotal =
+      Number(order.amount) + Number(order.delivery_fee || 0);
+
+    const depositVerification = await verifySolanaEscrowDeposit({
+      signature: depositSig,
+      network: expectedNetwork,
+      tokenSymbol: expectedToken,
+      expectedVaultAddress,
+      expectedAmount: expectedTotal,
+      expectedReference: null,
+    });
+
+    const amountEpsilon = expectedToken === "SOL" ? 1e-6 : 1e-5;
+    if (
+      !depositVerification.verified ||
+      depositVerification.actualAmount === undefined ||
+      Math.abs(depositVerification.actualAmount - expectedTotal) > amountEpsilon
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            depositVerification.reason ||
+            `Confirmed on-chain deposit (${depositVerification.actualAmount ?? 0} ${expectedToken}) does not match expected order total (${expectedTotal} ${expectedToken}).`,
+        },
         { status: 409 }
       );
     }
