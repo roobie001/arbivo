@@ -323,7 +323,6 @@ export function CreateEscrowModal({
         seller_phone: phone,
         vendor_address: payout,
         seller_wallet_address: payout,
-        escrow_vault_address: vaultAddress,
         network: activeNetwork,
         token_symbol: tokenSymbol,
       };

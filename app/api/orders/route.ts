@@ -29,7 +29,6 @@ interface CreateOrderBody {
   seller_phone?: string;
   vendor_address?: string;
   seller_wallet_address?: string;
-  escrow_vault_address?: string;
   network?: string;
   token_symbol?: string;
 }
@@ -62,7 +61,6 @@ export async function POST(request: NextRequest) {
     seller_phone = "",
     vendor_address,
     seller_wallet_address,
-    escrow_vault_address: requestedVaultAddress,
     network: requestedNetwork = "devnet",
     token_symbol: requestedToken = "USDC",
   } = body;
@@ -83,25 +81,10 @@ export async function POST(request: NextRequest) {
   }
   const tokenSymbol: TokenSymbol = requestedToken;
 
+  // Always enforce server-configured escrow vault address; ignore any client-supplied value.
   let escrowVaultAddress: string;
   try {
-    if (
-      typeof requestedVaultAddress === "string" &&
-      requestedVaultAddress.trim()
-    ) {
-      escrowVaultAddress = requestedVaultAddress.trim();
-      if (!isValidSolanaAddress(escrowVaultAddress)) {
-        return NextResponse.json(
-          {
-            success: false,
-            error: "escrow_vault_address must be a valid Solana public key.",
-          },
-          { status: 400 }
-        );
-      }
-    } else {
-      escrowVaultAddress = getArbivoVaultAddress();
-    }
+    escrowVaultAddress = getArbivoVaultAddress();
   } catch (err) {
     return NextResponse.json(
       {
