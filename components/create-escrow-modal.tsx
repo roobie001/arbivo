@@ -146,13 +146,14 @@ export function CreateEscrowModal({
       }
 
       try {
-        const response = await fetch(
-          `/api/seller?token=${encodeURIComponent(token)}`
-        );
+        const response = await fetch("/api/seller", {
+          headers: { "x-arbivo-seller-token": token },
+          cache: "no-store",
+        });
         if (response.ok) {
           const data = (await response.json()) as { seller: Seller };
           if (active && data.seller) {
-            setSeller(data.seller);
+            setSeller({ ...data.seller, seller_secret_token: token });
             setStoreName(data.seller.store_name);
             setSocialHandle(data.seller.social_handle ?? "");
             setPayoutAddress(data.seller.payout_address);
@@ -162,7 +163,7 @@ export function CreateEscrowModal({
               phone: savedProfile?.phone || "",
               social_handle: data.seller.social_handle ?? "",
               payout_address: data.seller.payout_address,
-              seller_secret_token: data.seller.seller_secret_token,
+              seller_secret_token: token,
             });
 
             if (url.searchParams.has("sellerToken")) {
@@ -221,14 +222,17 @@ export function CreateEscrowModal({
 
     setSaving(true);
     try {
+      const existingToken =
+        seller?.seller_secret_token ??
+        localStorage.getItem(SELLER_TOKEN_KEY) ??
+        undefined;
       const response = await fetch("/api/seller", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(existingToken ? { "x-arbivo-seller-token": existingToken } : {}),
+        },
         body: JSON.stringify({
-          seller_secret_token:
-            seller?.seller_secret_token ??
-            localStorage.getItem(SELLER_TOKEN_KEY) ??
-            undefined,
           store_name: storeName.trim(),
           social_handle: socialHandle.trim() || phone || null,
           payout_address: payoutAddress.trim(),
@@ -236,19 +240,24 @@ export function CreateEscrowModal({
       });
       const data = (await response.json()) as {
         seller?: Seller;
+        seller_secret_token?: string;
         error?: string;
       };
       if (!response.ok || !data.seller) {
         throw new Error(data.error ?? "Failed to save profile.");
       }
 
-      setSeller(data.seller);
+      const resolvedToken = data.seller_secret_token ?? existingToken;
+      setSeller({
+        ...data.seller,
+        ...(resolvedToken ? { seller_secret_token: resolvedToken } : {}),
+      });
       const profileData: SellerProfile = {
         store_name: data.seller.store_name,
         phone,
         social_handle: data.seller.social_handle ?? "",
         payout_address: data.seller.payout_address,
-        seller_secret_token: data.seller.seller_secret_token,
+        seller_secret_token: resolvedToken,
       };
       saveSellerProfile(profileData);
       setEditing(false);

@@ -1,15 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { hashSecretToken, safeEqual } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
-
-function safeEqual(a: string, b: string): boolean {
-  const aBuf = Buffer.from(a, "utf8");
-  const bBuf = Buffer.from(b, "utf8");
-  if (aBuf.length !== bBuf.length) return false;
-  return timingSafeEqual(aBuf, bBuf);
-}
 
 // Checks `key` query param (order dashboard secret) or `token` query param (seller profile token).
 export async function GET(
@@ -51,11 +44,15 @@ export async function GET(
       if (order?.seller_id) {
         const { data: seller } = await admin
           .from("sellers")
-          .select("seller_secret_token")
+          .select("seller_token_hash")
           .eq("id", order.seller_id)
           .maybeSingle();
 
-        if (seller && safeEqual(token, seller.seller_secret_token)) {
+        const tokenHash = hashSecretToken(token.trim());
+        if (
+          seller?.seller_token_hash &&
+          safeEqual(tokenHash, seller.seller_token_hash)
+        ) {
           return NextResponse.json({ isSeller: true, method: "token" });
         }
       }

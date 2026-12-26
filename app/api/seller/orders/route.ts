@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { safeEqual } from "@/lib/server-auth";
+import { hashSecretToken, safeEqual } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,19 +34,20 @@ export async function POST(request: NextRequest) {
 
   try {
     const admin = getSupabaseAdmin();
+    const tokenHash = hashSecretToken(rawToken);
     const { data: seller, error: sellerError } = await admin
       .from("sellers")
       .select(
-        "id, seller_secret_token, store_name, social_handle, payout_address, created_at, updated_at"
+        "id, seller_token_hash, store_name, social_handle, payout_address, created_at, updated_at"
       )
-      .eq("seller_secret_token", rawToken)
+      .eq("seller_token_hash", tokenHash)
       .maybeSingle();
 
     if (
       sellerError ||
       !seller ||
-      !seller.seller_secret_token ||
-      !safeEqual(rawToken, seller.seller_secret_token)
+      !seller.seller_token_hash ||
+      !safeEqual(tokenHash, seller.seller_token_hash)
     ) {
       return NextResponse.json(
         { success: false, error: "Invalid seller token or profile not found." },

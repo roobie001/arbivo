@@ -34,7 +34,7 @@ export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
 
 export type Seller = {
   id: string;
-  seller_secret_token: string;
+  seller_secret_token?: string;
   store_name: string;
   social_handle: string | null;
   payout_address: string;

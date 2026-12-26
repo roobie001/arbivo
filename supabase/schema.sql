@@ -3,10 +3,10 @@
 
 create extension if not exists pgcrypto;
 
--- 1. Sellers (passwordless vendor profiles)
+-- 1. Sellers (passwordless vendor profiles; token stored only as SHA-256 hash)
 create table if not exists sellers (
   id uuid primary key default gen_random_uuid(),
-  seller_secret_token text unique not null,
+  seller_token_hash text unique not null,
   store_name text not null,
   social_handle text,
   payout_address text not null,

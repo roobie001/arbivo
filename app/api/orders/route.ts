@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Keypair } from "@solana/web3.js";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { hashSecretToken, safeEqual } from "@/lib/server-auth";
 import {
   getArbivoVaultAddress,
   getTokenDecimals,
@@ -169,13 +170,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const tokenHash = hashSecretToken(seller_secret_token.trim());
     const { data: seller } = await admin
       .from("sellers")
-      .select("id, store_name, payout_address")
-      .eq("seller_secret_token", seller_secret_token)
+      .select("id, seller_token_hash, store_name, payout_address")
+      .eq("seller_token_hash", tokenHash)
       .maybeSingle();
 
-    if (!seller || (seller_id && seller.id !== seller_id)) {
+    if (
+      !seller ||
+      !seller.seller_token_hash ||
+      !safeEqual(tokenHash, seller.seller_token_hash) ||
+      (seller_id && seller.id !== seller_id)
+    ) {
       return NextResponse.json(
         {
           success: false,
