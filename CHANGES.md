@@ -87,26 +87,30 @@ Base commit on `main`: `f289952`
   - `components/SellerSettlementCard.tsx`
   - `components/SellerDashboard.tsx`
 
-### Fix 7 — Remove Permissive Fallback, Add Proven `buyer_wallet` Guarded Fallback & Wallet Transfer (`fae159d` + follow-up)
+### Fix 7 — Strictly Reference-Based `verify-payment`, Solana Pay Transaction Requests (`solana-pay`), & Hardened Manual Verification
 - **What changed:**
-  - Removed the permissive `GET /api/orders/[id]/verify-payment` shared-vault fallback scan (`expectedReference: null` without sender attribution).
-  - Added optional `signMessage`-proven `buyer_wallet` binding via `POST /api/orders/[id]/buyer-wallet` (`buyer_secret_key` required, set only once while `PENDING_PAYMENT`, verified server-side via Ed25519 signature over `Order ID` + `Wallet`).
-  - `GET /api/orders/[id]/verify-payment` uses a **signer-bound** fallback scan ONLY when `buyer_wallet` is proven on the order: requires signer `=== buyer_wallet`, destination `=== vault`, exact order amount/token, `blockTime >= order.created_at`, and credits ONLY the oldest matching open order if multiple match, while keeping the unique `deposit_txid` replay guard.
-  - Updated Tab 1 of `SolanaCheckoutModal` to build and sign SOL/USDC transfers directly through the connected browser wallet (`window.phantom?.solana` / `window.solflare` / `window.solana`) with `order.reference_pubkey` explicitly attached, while preserving the QR code, `solana:` deep link, and a clear fallback prompt to the **Manual Transfer** tab.
-  - Hardened manual `POST /api/orders/[id]/verify-payment`: enforces configured vault destination match, exact transferred amount match (`1e-6` SOL / `1e-5` USDC epsilon), `blockTime` recency (`>= order.created_at - 120s`), and transaction signer match against `buyer_wallet` (if set), while retaining the `deposit_txid` / `fund_txid` replay guard.
+  - Added `GET`, `POST`, and `OPTIONS /api/orders/[id]/solana-pay` implementing the Solana Pay Transaction Request specification (`solana:<encoded-url>`).
+    - `GET` returns `{ label: "Arbivo", icon }` for `PENDING_PAYMENT` non-expired orders (24h window).
+    - `POST` accepts `{ account }` only, validates Solana address, ignores any client amount/destination/vault, builds an unsigned SOL or SPL USDC `Transaction` to `getArbivoVaultAddress()` for exact `amount + delivery_fee`, and appends `order.reference_pubkey` as a read-only non-signer account key on the transfer instruction.
+    - Rate limited per IP and per order (`enforceOrderRateLimits`).
+  - Updated `SolanaCheckoutModal` QR code and **"Open in Solana Wallet"** button to encode `solana:<encoded-https-tx-request-url>` (alongside the connected-wallet Tab 1 button and Manual Transfer Tab 2 fallback).
+  - Kept `GET /api/orders/[id]/verify-payment` **strictly reference-based** (zero shared-vault fallback scan).
+  - Hardened manual `POST /api/orders/[id]/verify-payment`: enforces configured vault destination match, exact transferred amount match (`1e-6` SOL / `1e-5` USDC epsilon), `blockTime` recency (`>= order.created_at - 120s`), and transaction signer match against `buyer_wallet` (if proven via `signMessage` on `POST /api/orders/[id]/buyer-wallet`), while retaining the `deposit_txid` / `fund_txid` replay guard.
 - **Files changed:**
+  - `public/arbivo-icon.svg`
+  - `app/api/orders/[id]/solana-pay/route.ts`
+  - `app/api/orders/[id]/verify-payment/route.ts`
+  - `app/api/orders/[id]/buyer-wallet/route.ts`
+  - `app/api/orders/[id]/status/route.ts`
+  - `app/pay/[id]/page.tsx`
+  - `app/pay/[id]/pay-client.tsx`
+  - `components/solana-checkout-modal.tsx`
   - `lib/wallet-proof.ts`
   - `lib/browser-wallet.ts`
   - `lib/server-auth.ts`
   - `lib/supabase.ts`
   - `supabase/schema.sql`
   - `supabase/migrations/20261226_04_buyer_wallet.sql`
-  - `app/api/orders/[id]/buyer-wallet/route.ts`
-  - `app/api/orders/[id]/verify-payment/route.ts`
-  - `app/api/orders/[id]/status/route.ts`
-  - `app/pay/[id]/page.tsx`
-  - `app/pay/[id]/pay-client.tsx`
-  - `components/solana-checkout-modal.tsx`
 
 ### Fix 8 — Delete Unused Legacy Routes (`2108250`)
 - **What changed:** Confirmed zero callers for `/api/escrow/status` across `app/`, `components/`, and `lib/` and deleted `app/api/escrow/status/route.ts`.

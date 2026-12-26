@@ -35,7 +35,6 @@ import {
 } from "lucide-react";
 import type { EscrowOrder } from "@/lib/supabase";
 import {
-  buildSolanaPayUrl,
   formatSolanaPayAmount,
   getSolanaNetworkLabel,
   getSolanaRpcUrl,
@@ -210,27 +209,24 @@ export function SolanaCheckoutModal({
     };
   }, [buyerKey, handleVerifiedSuccess, open, order.id, submittedWalletTx]);
 
-  const solanaPayUri = useMemo(() => {
-    try {
-      return buildSolanaPayUrl({
-        vaultAddress: order.escrow_vault_address,
-        amount,
-        tokenSymbol,
-        network,
-        orderId: order.id,
-        referencePubkey: order.reference_pubkey,
-      });
-    } catch {
-      return null;
+  const { solanaPayUri, txRequestUrl } = useMemo(() => {
+    if (!mounted || typeof window === "undefined") {
+      return { solanaPayUri: null, txRequestUrl: null };
     }
-  }, [
-    amount,
-    network,
-    order.escrow_vault_address,
-    order.id,
-    order.reference_pubkey,
-    tokenSymbol,
-  ]);
+    const envOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+    const browserOrigin = window.location.origin.replace(/\/+$/, "");
+    const origin =
+      window.location.protocol === "https:"
+        ? browserOrigin
+        : envOrigin && envOrigin.startsWith("https://")
+          ? envOrigin
+          : browserOrigin;
+    const reqUrl = `${origin}/api/orders/${encodeURIComponent(order.id)}/solana-pay`;
+    return {
+      txRequestUrl: reqUrl,
+      solanaPayUri: `solana:${encodeURIComponent(reqUrl)}`,
+    };
+  }, [mounted, order.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -701,10 +697,10 @@ export function SolanaCheckoutModal({
             {/* Tab 1: Solana Pay QR & Wallet Deep Link */}
             {tab === "scan" && (
               <div className="mt-5 text-center">
-                {solanaPayUri ? (
+                {isValidSolanaAddress(order.escrow_vault_address) ? (
                   <>
                     <div className="mx-auto flex min-h-[238px] min-w-[238px] w-fit items-center justify-center rounded-2xl bg-white p-3.5 shadow-lg">
-                      {mounted ? (
+                      {mounted && solanaPayUri ? (
                         <QRCodeSVG
                           value={solanaPayUri}
                           size={210}
@@ -729,7 +725,7 @@ export function SolanaCheckoutModal({
                       :
                     </p>
                     <a
-                      href={solanaPayUri}
+                      href={solanaPayUri ?? "#"}
                       className={`${primaryButtonClass} mt-3.5 w-full py-3.5 text-sm`}
                     >
                       <Wallet className="h-4 w-4 shrink-0" />
@@ -796,6 +792,13 @@ export function SolanaCheckoutModal({
                         ? "Ensure Developer Mode -> Solana Devnet is active in your wallet."
                         : "Ensure your wallet is set to Solana Mainnet."}
                     </p>
+                    {txRequestUrl && txRequestUrl.startsWith("http://") && (
+                      <p className="mt-1.5 rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-1.5 text-[11px] text-sky-100">
+                        Local HTTP detected ({txRequestUrl}). Mobile wallets require a public{" "}
+                        <code className="font-mono">https://</code> URL (via deployment or HTTPS tunnel in{" "}
+                        <code className="font-mono">NEXT_PUBLIC_APP_URL</code>) to fetch Solana Pay transactions.
+                      </p>
+                    )}
                     <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
                       If your mobile wallet strips the Solana Pay reference key
                       and does not auto-detect within ~10s, use{" "}
