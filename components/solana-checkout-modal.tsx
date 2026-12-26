@@ -222,9 +222,10 @@ export function SolanaCheckoutModal({
           ? envOrigin
           : browserOrigin;
     const reqUrl = `${origin}/api/orders/${encodeURIComponent(order.id)}/solana-pay`;
+    const encodedLink = reqUrl.includes("?") ? encodeURIComponent(reqUrl) : reqUrl;
     return {
       txRequestUrl: reqUrl,
-      solanaPayUri: `solana:${encodeURIComponent(reqUrl)}`,
+      solanaPayUri: `solana:${encodedLink}`,
     };
   }, [mounted, order.id]);
 
@@ -796,7 +797,8 @@ export function SolanaCheckoutModal({
                       <p className="mt-1.5 rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-1.5 text-[11px] text-sky-100">
                         Local HTTP detected ({txRequestUrl}). Mobile wallets require a public{" "}
                         <code className="font-mono">https://</code> URL (via deployment or HTTPS tunnel in{" "}
-                        <code className="font-mono">NEXT_PUBLIC_APP_URL</code>) to fetch Solana Pay transactions.
+                        <code className="font-mono">NEXT_PUBLIC_APP_URL</code>) — scanning an{" "}
+                        <code className="font-mono">http://</code> QR in Phantom causes an invalid address error.
                       </p>
                     )}
                     <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
