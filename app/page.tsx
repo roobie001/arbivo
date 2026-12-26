@@ -106,7 +106,7 @@ export default function Home() {
 
   async function copySyncLink() {
     if (!sellerProfile?.seller_secret_token) return;
-    const url = `${window.location.origin}/?sellerToken=${encodeURIComponent(
+    const url = `${window.location.origin}/#sellerToken=${encodeURIComponent(
       sellerProfile.seller_secret_token
     )}`;
     await navigator.clipboard.writeText(url);

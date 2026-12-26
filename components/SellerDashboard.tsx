@@ -406,7 +406,7 @@ export function SellerDashboard({
                   );
                   const sellerKey = ord.sellerKey || matchingDeal?.sellerKey;
                   const orderHref = sellerKey
-                    ? `/order/${ord.id}?key=${encodeURIComponent(sellerKey)}`
+                    ? `/order/${ord.id}#key=${encodeURIComponent(sellerKey)}`
                     : `/order/${ord.id}`;
 
                   return (

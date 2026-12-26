@@ -31,9 +31,7 @@ function DashboardContent() {
       <SellerDashboard
         open={open}
         onClose={() => setOpen(false)}
-        initialLookup={
-          searchParams.get("lookup") || searchParams.get("key") || undefined
-        }
+        initialLookup={searchParams.get("lookup") || undefined}
       />
     </PageShell>
   );

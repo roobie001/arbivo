@@ -135,8 +135,13 @@ export function CreateEscrowModal({
     async function hydrate() {
       const savedProfile = getSavedSellerProfile();
       const url = new URL(window.location.href);
+      const hashParams =
+        url.hash.length > 1 ? new URLSearchParams(url.hash.slice(1)) : null;
+      const hashToken = hashParams?.get("sellerToken")?.trim() || null;
+      const queryToken = url.searchParams.get("sellerToken")?.trim() || null;
       const token =
-        url.searchParams.get("sellerToken") ??
+        hashToken ??
+        queryToken ??
         savedProfile?.seller_secret_token ??
         localStorage.getItem(SELLER_TOKEN_KEY);
 
@@ -166,7 +171,7 @@ export function CreateEscrowModal({
               seller_secret_token: token,
             });
 
-            if (url.searchParams.has("sellerToken")) {
+            if (hashToken || url.searchParams.has("sellerToken")) {
               window.history.replaceState({}, "", window.location.pathname);
             }
           }
@@ -354,7 +359,7 @@ export function CreateEscrowModal({
 
       const payLink = `${window.location.origin}/pay/${data.id}`;
       const trackLink = `${window.location.origin}/order/${data.id}${
-        data.sellerKey ? `?key=${encodeURIComponent(data.sellerKey)}` : ""
+        data.sellerKey ? `#key=${encodeURIComponent(data.sellerKey)}` : ""
       }`;
 
       setResult(payLink);
@@ -419,7 +424,7 @@ export function CreateEscrowModal({
 
   const profileReady = Boolean(seller) && !editing;
   const syncLink = seller
-    ? `${window.location.origin}/?sellerToken=${seller.seller_secret_token}`
+    ? `${window.location.origin}/#sellerToken=${encodeURIComponent(seller.seller_secret_token ?? "")}`
     : "";
 
   const calculatedTotal =

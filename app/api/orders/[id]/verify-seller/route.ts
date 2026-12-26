@@ -55,16 +55,12 @@ export async function POST(
   return verifySellerKey(id, candidateKey);
 }
 
-// Transitional GET handler; reads x-arbivo-seller-key header or ?key= query param.
-// Never falls back to seller profile tokens.
+// Checks `x-arbivo-seller-key` header (order dashboard secret).
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const candidateKey =
-    extractSellerKey(request) ??
-    request.nextUrl.searchParams.get("key")?.trim() ??
-    null;
+  const candidateKey = extractSellerKey(request);
   return verifySellerKey(id, candidateKey);
 }

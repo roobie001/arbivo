@@ -24,9 +24,6 @@ function readSellerTokenFromRequest(
 
   if (isToken(bodyToken)) return bodyToken.trim();
 
-  const queryToken = request.nextUrl.searchParams.get("token")?.trim();
-  if (isToken(queryToken)) return queryToken;
-
   return null;
 }
 
