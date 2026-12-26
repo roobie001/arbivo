@@ -5,6 +5,7 @@ import { E164_PATTERN } from "@/lib/phone";
 import { mergeOrderMetadata } from "@/lib/storage";
 import {
   extractBuyerKey,
+  isValidUuid,
   safeEqual,
   setBuyerSecretCookie,
 } from "@/lib/server-auth";
@@ -25,10 +26,10 @@ async function handleBuyerUpdate(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  if (!id) {
+  if (!isValidUuid(id)) {
     return NextResponse.json(
-      { success: false, error: "Missing order ID." },
-      { status: 400 }
+      { success: false, error: "Order not found." },
+      { status: 404 }
     );
   }
 

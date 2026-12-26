@@ -13,7 +13,7 @@ import {
   isVaultPayoutConfigured,
 } from "@/lib/solana-payout";
 import { mergeOrderMetadata, type PayoutStatus } from "@/lib/storage";
-import { extractBuyerKey, safeEqual } from "@/lib/server-auth";
+import { extractBuyerKey, isValidUuid, safeEqual } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +24,12 @@ export async function POST(
 ) {
   try {
     const { id } = await params;
+    if (!isValidUuid(id)) {
+      return NextResponse.json(
+        { success: false, error: "Order not found." },
+        { status: 404 }
+      );
+    }
     const body = (await request.json().catch(() => null)) as {
       release_txid?: string;
       buyerKey?: string;
@@ -295,9 +301,8 @@ export async function POST(
         return NextResponse.json(
           {
             success: false,
-            error: `Vault payout failed on ${
-              network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
-            }: ${reason}`,
+            error: `Vault payout failed on ${network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
+              }: ${reason}`,
           },
           { status: 502 }
         );

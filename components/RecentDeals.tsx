@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -23,6 +23,7 @@ import {
   getRecentDeals,
   mergeRecentDeals,
   saveSellerProfile,
+  STORAGE_SYNC_EVENT,
   type DealRecord,
 } from "@/lib/storage";
 import {
@@ -38,6 +39,18 @@ interface RecentDealsProps {
 
 export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
   const [deals, setDeals] = useState<DealRecord[]>(() => getRecentDeals());
+
+  useEffect(() => {
+    function syncDeals() {
+      setDeals(getRecentDeals());
+    }
+    window.addEventListener(STORAGE_SYNC_EVENT, syncDeals);
+    window.addEventListener("storage", syncDeals);
+    return () => {
+      window.removeEventListener(STORAGE_SYNC_EVENT, syncDeals);
+      window.removeEventListener("storage", syncDeals);
+    };
+  }, []);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [syncQuery, setSyncQuery] = useState("");
   const [syncing, setSyncing] = useState(false);
@@ -230,11 +243,10 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
-                        deal.role === "seller"
-                          ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
-                          : "bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/25"
-                      }`}
+                      className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${deal.role === "seller"
+                        ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
+                        : "bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/25"
+                        }`}
                     >
                       {deal.role === "seller" ? "Seller" : "Buyer"}
                     </span>
@@ -256,37 +268,35 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
 
                 <div className="mt-4 flex items-center justify-between border-t border-white/[0.07] pt-3">
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                      isReleased
-                        ? "border border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                        : isDisputed
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${isReleased
+                      ? "border border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+                      : isDisputed
                         ? "border border-rose-500/35 bg-rose-500/10 text-rose-300"
                         : isDispatched
-                        ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                        : isHeld
-                        ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                        : "border border-white/[0.08] bg-[#161A22] text-zinc-300"
-                    }`}
+                          ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                          : isHeld
+                            ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                            : "border border-white/[0.08] bg-[#161A22] text-zinc-300"
+                      }`}
                   >
                     {isReleased
                       ? "Released"
                       : isDisputed
-                      ? "Disputed"
-                      : isDispatched
-                      ? "Dispatched"
-                      : isHeld
-                      ? "In Escrow"
-                      : "Awaiting Deposit"}
+                        ? "Disputed"
+                        : isDispatched
+                          ? "Dispatched"
+                          : isHeld
+                            ? "In Escrow"
+                            : "Awaiting Deposit"}
                   </span>
 
                   <Link
-                    href={`/order/${deal.id}${
-                      deal.sellerKey
-                        ? `#key=${encodeURIComponent(deal.sellerKey)}`
-                        : deal.buyerKey
+                    href={`/order/${deal.id}${deal.sellerKey
+                      ? `#key=${encodeURIComponent(deal.sellerKey)}`
+                      : deal.buyerKey
                         ? `#buyerKey=${encodeURIComponent(deal.buyerKey)}`
                         : ""
-                    }`}
+                      }`}
                     className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300 hover:underline"
                   >
                     Track <ArrowRight className="h-3.5 w-3.5" />

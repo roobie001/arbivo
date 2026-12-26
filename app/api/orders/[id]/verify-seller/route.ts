@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { extractSellerKey, safeEqual } from "@/lib/server-auth";
+import { extractSellerKey, isValidUuid, safeEqual } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
@@ -8,7 +8,7 @@ async function verifySellerKey(
   orderId: string,
   candidateKey: string | null
 ): Promise<NextResponse> {
-  if (!candidateKey) {
+  if (!candidateKey || !isValidUuid(orderId)) {
     return NextResponse.json({ isSeller: false });
   }
 

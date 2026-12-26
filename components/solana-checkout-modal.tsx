@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import type { EscrowOrder } from "@/lib/supabase";
 import {
+  buildSolanaPayUrl,
   formatSolanaPayAmount,
   getSolanaNetworkLabel,
   getSolanaRpcUrl,
@@ -209,9 +210,13 @@ export function SolanaCheckoutModal({
     };
   }, [buyerKey, handleVerifiedSuccess, open, order.id, submittedWalletTx]);
 
-  const { solanaPayUri, txRequestUrl } = useMemo(() => {
+  const { solanaPayUri, txRequestUrl, isLocalHttpFallback } = useMemo(() => {
     if (!mounted || typeof window === "undefined") {
-      return { solanaPayUri: null, txRequestUrl: null };
+      return {
+        solanaPayUri: null,
+        txRequestUrl: null,
+        isLocalHttpFallback: false,
+      };
     }
     const envOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
     const browserOrigin = window.location.origin.replace(/\/+$/, "");
@@ -222,12 +227,36 @@ export function SolanaCheckoutModal({
           ? envOrigin
           : browserOrigin;
     const reqUrl = `${origin}/api/orders/${encodeURIComponent(order.id)}/solana-pay`;
-    const encodedLink = reqUrl.includes("?") ? encodeURIComponent(reqUrl) : reqUrl;
+    if (origin.startsWith("https://")) {
+      const encodedLink = reqUrl.includes("?") ? encodeURIComponent(reqUrl) : reqUrl;
+      return {
+        txRequestUrl: reqUrl,
+        solanaPayUri: `solana:${encodedLink}`,
+        isLocalHttpFallback: false,
+      };
+    }
+
+    // Local HTTP (e.g. localhost:3000) cannot serve HTTPS Solana Pay Transaction Requests;
+    // fall back to a spec-compliant Transfer Request with reference_pubkey so mobile QR scan works.
+    let transferUri: string | null = null;
+    try {
+      transferUri = buildSolanaPayUrl({
+        vaultAddress: order.escrow_vault_address,
+        amount,
+        tokenSymbol,
+        network,
+        orderId: order.id,
+        referencePubkey: order.reference_pubkey,
+      });
+    } catch {
+      transferUri = null;
+    }
     return {
       txRequestUrl: reqUrl,
-      solanaPayUri: `solana:${encodedLink}`,
+      solanaPayUri: transferUri,
+      isLocalHttpFallback: true,
     };
-  }, [mounted, order.id]);
+  }, [amount, mounted, network, order.escrow_vault_address, order.id, order.reference_pubkey, tokenSymbol]);
 
   useEffect(() => {
     if (!open) return;
@@ -792,13 +821,13 @@ export function SolanaCheckoutModal({
                       {network === "devnet"
                         ? "Ensure Developer Mode -> Solana Devnet is active in your wallet."
                         : "Ensure your wallet is set to Solana Mainnet."}
+                      {!isLocalHttpFallback &&
+                        " On Phantom mobile, scan from the Home screen QR icon (top-right), not inside Send."}
                     </p>
-                    {txRequestUrl && txRequestUrl.startsWith("http://") && (
+                    {isLocalHttpFallback && txRequestUrl && (
                       <p className="mt-1.5 rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-3 py-1.5 text-[11px] text-sky-100">
-                        Local HTTP detected ({txRequestUrl}). Mobile wallets require a public{" "}
-                        <code className="font-mono">https://</code> URL (via deployment or HTTPS tunnel in{" "}
-                        <code className="font-mono">NEXT_PUBLIC_APP_URL</code>) — scanning an{" "}
-                        <code className="font-mono">http://</code> QR in Phantom causes an invalid address error.
+                        Local HTTP detected ({txRequestUrl}). Using direct Solana Pay Transfer QR with your order reference key. Set{" "}
+                        <code className="font-mono">NEXT_PUBLIC_APP_URL=https://…</code> (or deploy to HTTPS) to enable interactive Transaction Request QRs.
                       </p>
                     )}
                     <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">

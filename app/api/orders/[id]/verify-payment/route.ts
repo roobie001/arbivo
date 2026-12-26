@@ -13,7 +13,7 @@ import {
   findPaymentSignaturesByReference,
   verifySolanaEscrowDeposit,
 } from "@/lib/solana-verifier";
-import { authenticateOrderActor } from "@/lib/server-auth";
+import { authenticateOrderActor, isValidUuid } from "@/lib/server-auth";
 import { enforceOrderRateLimits } from "@/lib/rate-limit";
 import { parseOrderMetadata } from "@/lib/storage";
 
@@ -138,10 +138,10 @@ async function recordVerifiedDeposit(
 
 export async function GET(request: NextRequest, { params }: RouteContext) {
   const { id } = await params;
-  if (!id) {
+  if (!isValidUuid(id)) {
     return NextResponse.json(
-      { success: false, error: "Missing order ID." },
-      { status: 400 }
+      { success: false, error: "Order not found." },
+      { status: 404 }
     );
   }
 
@@ -149,8 +149,8 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
     request,
     routeName: "verify-payment",
     orderId: id,
-    perIpLimit: 60,
-    perOrderLimit: 45,
+    perIpLimit: 120,
+    perOrderLimit: 90,
     windowMs: 60_000,
   });
   if (rateLimitRes) return rateLimitRes;
@@ -313,10 +313,10 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   const { id } = await params;
-  if (!id) {
+  if (!isValidUuid(id)) {
     return NextResponse.json(
-      { success: false, error: "Missing order ID." },
-      { status: 400 }
+      { success: false, error: "Order not found." },
+      { status: 404 }
     );
   }
 

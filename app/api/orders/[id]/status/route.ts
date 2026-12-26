@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { mergeOrderMetadata, parseOrderMetadata, type DisputeMessage } from "@/lib/storage";
-import { authenticateOrderActor } from "@/lib/server-auth";
+import { authenticateOrderActor, isValidUuid } from "@/lib/server-auth";
 import { enforceOrderRateLimits } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
@@ -29,12 +29,18 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json(
+      { success: false, error: "Order not found." },
+      { status: 404 }
+    );
+  }
   const rateLimitRes = enforceOrderRateLimits({
     request,
     routeName: "status",
     orderId: id,
-    perIpLimit: 60,
-    perOrderLimit: 45,
+    perIpLimit: 120,
+    perOrderLimit: 90,
     windowMs: 60_000,
   });
   if (rateLimitRes) return rateLimitRes;
@@ -118,6 +124,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json(
+      { success: false, error: "Order not found." },
+      { status: 404 }
+    );
+  }
   const rateLimitRes = enforceOrderRateLimits({
     request,
     routeName: "status",
@@ -280,5 +292,9 @@ export async function POST(
     );
   }
 
-  return NextResponse.json({ success: true, status: body.status });
+  return NextResponse.json({
+    success: true,
+    status: body.status,
+    delivery_notes: updatedDeliveryNotes,
+  });
 }

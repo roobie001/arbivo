@@ -19,6 +19,7 @@ import {
   getOrderBuyerKey,
   parseOrderMetadata,
   type DisputeMessage,
+  type OrderMetadata,
 } from "@/lib/storage";
 import {
   inputClass,
@@ -34,7 +35,8 @@ interface DisputeDrawerProps {
   sellerKey?: string | null;
   buyerKey?: string | null;
   onClose: () => void;
-  onStatusUpdated: (newStatus: "DISPUTED") => void;
+  onStatusUpdated: (newStatus: "DISPUTED", deliveryNotes?: string) => void;
+  onMetadataUpdated?: (metadata: OrderMetadata) => void;
 }
 
 const DISPUTE_REASONS = [
@@ -52,6 +54,7 @@ export function DisputeDrawer({
   buyerKey,
   onClose,
   onStatusUpdated,
+  onMetadataUpdated,
 }: DisputeDrawerProps) {
   const [selectedReason, setSelectedReason] = useState<string>(
     DISPUTE_REASONS[0]
@@ -145,6 +148,7 @@ export function DisputeDrawer({
 
       const data = (await response.json()) as {
         success?: boolean;
+        delivery_notes?: string;
         error?: string;
       };
       if (!response.ok || !data.success) {
@@ -153,7 +157,8 @@ export function DisputeDrawer({
 
       setInitialStatement("");
       setPhotoPreview(null);
-      onStatusUpdated("DISPUTED");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      onStatusUpdated("DISPUTED", data.delivery_notes);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to register dispute."
@@ -203,12 +208,16 @@ export function DisputeDrawer({
 
       const resData = (await res.json()) as {
         success?: boolean;
+        metadata?: OrderMetadata;
         error?: string;
       };
       if (!res.ok || !resData.success) {
         throw new Error(resData.error ?? "Failed to send evidence.");
       }
 
+      if (resData.metadata) {
+        onMetadataUpdated?.(resData.metadata);
+      }
       setNewMessage("");
       setPhotoPreview(null);
       if (fileInputRef.current) fileInputRef.current.value = "";

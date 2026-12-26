@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isValidSolanaAddress } from "@/lib/solana";
 import {
   authenticateOrderActor,
+  isValidUuid,
   verifyBuyerWalletProof,
 } from "@/lib/server-auth";
 
@@ -20,10 +21,10 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  if (!id) {
+  if (!isValidUuid(id)) {
     return NextResponse.json(
-      { success: false, error: "Missing order ID." },
-      { status: 400 }
+      { success: false, error: "Order not found." },
+      { status: 404 }
     );
   }
 

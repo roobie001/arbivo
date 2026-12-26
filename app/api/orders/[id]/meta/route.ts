@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isValidSolanaSignature } from "@/lib/solana";
-import { authenticateOrderActor } from "@/lib/server-auth";
+import { authenticateOrderActor, isValidUuid } from "@/lib/server-auth";
 import {
   mergeOrderMetadata,
   parseOrderMetadata,
@@ -39,6 +39,12 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json(
+      { success: false, error: "Order not found." },
+      { status: 404 }
+    );
+  }
   let body: MetaRequestBody;
   try {
     body = await request.json();

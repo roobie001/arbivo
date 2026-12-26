@@ -23,6 +23,7 @@ import {
   getSavedSellerProfile,
   getSolanaNetwork,
   setSolanaNetwork,
+  STORAGE_SYNC_EVENT,
   type SellerProfile,
 } from "@/lib/storage";
 import { BrandLockup } from "@/components/BrandLogo";
@@ -85,6 +86,18 @@ export default function Home() {
     setNetwork(net);
     setSolanaNetwork(net);
   }
+
+  useEffect(() => {
+    function syncProfile() {
+      setSellerProfile(getSavedSellerProfile());
+    }
+    window.addEventListener(STORAGE_SYNC_EVENT, syncProfile);
+    window.addEventListener("storage", syncProfile);
+    return () => {
+      window.removeEventListener(STORAGE_SYNC_EVENT, syncProfile);
+      window.removeEventListener("storage", syncProfile);
+    };
+  }, []);
 
   useEffect(() => {
     const mql = window.matchMedia("(min-width: 640px)");

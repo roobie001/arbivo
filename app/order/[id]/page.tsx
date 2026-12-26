@@ -364,6 +364,7 @@ function OrderContent({ id }: { id: string }) {
 
       const data = (await response.json()) as {
         success?: boolean;
+        delivery_notes?: string;
         error?: string;
       };
       if (!response.ok || !data.success) {
@@ -371,7 +372,15 @@ function OrderContent({ id }: { id: string }) {
       }
 
       setDispatchModalOpen(false);
-      setOrder((prev) => (prev ? { ...prev, status: "DISPATCHED" } : prev));
+      setOrder((prev) =>
+        prev
+          ? {
+            ...prev,
+            status: "DISPATCHED",
+            delivery_notes: data.delivery_notes ?? prev.delivery_notes,
+          }
+          : prev
+      );
     } catch (err) {
       setDispatchError(
         err instanceof Error ? err.message : "Failed to dispatch order."
@@ -1540,8 +1549,21 @@ function OrderContent({ id }: { id: string }) {
         sellerKey={activeSellerKey}
         buyerKey={activeBuyerKey}
         onClose={() => setDisputeDrawerOpen(false)}
-        onStatusUpdated={(newStatus) => {
-          setOrder((prev) => (prev ? { ...prev, status: newStatus } : prev));
+        onStatusUpdated={(newStatus, deliveryNotes) => {
+          setOrder((prev) =>
+            prev
+              ? {
+                ...prev,
+                status: newStatus,
+                delivery_notes: deliveryNotes ?? prev.delivery_notes,
+              }
+              : prev
+          );
+        }}
+        onMetadataUpdated={(updatedMeta) => {
+          setOrder((prev) =>
+            prev ? { ...prev, delivery_notes: JSON.stringify(updatedMeta) } : prev
+          );
         }}
       />
 

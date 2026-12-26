@@ -31,6 +31,7 @@ import {
   getSavedSellerProfile,
   parseOrderMetadata,
   SELLER_TOKEN_KEY,
+  STORAGE_SYNC_EVENT,
   type PayoutStatus,
 } from "@/lib/storage";
 import {
@@ -81,7 +82,19 @@ export function SellerDashboard({
   onClose,
   initialLookup,
 }: SellerDashboardProps) {
-  const [profile] = useState(() => getSavedSellerProfile());
+  const [profile, setProfile] = useState(() => getSavedSellerProfile());
+
+  useEffect(() => {
+    function syncProfile() {
+      setProfile(getSavedSellerProfile());
+    }
+    window.addEventListener(STORAGE_SYNC_EVENT, syncProfile);
+    window.addEventListener("storage", syncProfile);
+    return () => {
+      window.removeEventListener(STORAGE_SYNC_EVENT, syncProfile);
+      window.removeEventListener("storage", syncProfile);
+    };
+  }, []);
   const [lookupValue, setLookupValue] = useState(initialLookup || "");
   const [orders, setOrders] = useState<SellerOrderWithKey[]>([]);
   const [loading, setLoading] = useState(false);
@@ -420,11 +433,10 @@ export function SellerDashboard({
                             {ord.item_title}
                           </p>
                           <span
-                            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
-                              network === "devnet"
-                                ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                                : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
-                            }`}
+                            className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${network === "devnet"
+                              ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                              : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+                              }`}
                           >
                             {getSolanaNetworkLabel(network)}
                           </span>
@@ -450,11 +462,10 @@ export function SellerDashboard({
                           )}
                           {isReleased && (
                             <span
-                              className={`rounded-full border px-2.5 py-0.5 text-xs ${
-                                payoutStatus === "SETTLED"
-                                  ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                                  : "border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                              }`}
+                              className={`rounded-full border px-2.5 py-0.5 text-xs ${payoutStatus === "SETTLED"
+                                ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+                                : "border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                                }`}
                             >
                               {payoutStatus === "SETTLED"
                                 ? "Settled"

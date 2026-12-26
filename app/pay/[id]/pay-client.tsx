@@ -106,6 +106,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
   }, []);
 
   useEffect(() => {
+    if (checkoutOpen) return;
     let active = true;
 
     const interval = window.setInterval(async () => {
@@ -153,7 +154,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
       active = false;
       window.clearInterval(interval);
     };
-  }, [buyerKey, order.id]);
+  }, [buyerKey, checkoutOpen, order.id]);
 
   async function handleConnectAndProveWallet() {
     setError(null);
@@ -335,7 +336,11 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const hasSolscanSig = Boolean(
     displayedTxid && isValidSolanaSignature(displayedTxid)
   );
-  const isPaid = order.status !== "PENDING_PAYMENT";
+  const isDisputed = order.status === "DISPUTED";
+  const isPaid =
+    order.status === "HELD_IN_ESCROW" ||
+    order.status === "DISPATCHED" ||
+    order.status === "FUNDS_RELEASED";
 
   const buyerHeaderSlot = (
     <div className="flex shrink-0 items-center gap-2">
@@ -446,8 +451,28 @@ export function PayClient({ initialOrder }: PayClientProps) {
         </div>
       </div>
 
-      {/* Payment Confirmed State */}
-      {displayedTxid || isPaid ? (
+      {/* Disputed Order State */}
+      {isDisputed ? (
+        <div className={`${cardClass} border-rose-500/35 bg-rose-500/10 p-7 text-center`}>
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/20 text-rose-400">
+            <ShieldAlert className="h-7 w-7" />
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+            Escrow Order Disputed &amp; Frozen
+          </h2>
+          <p className="mt-2 text-sm text-zinc-300 leading-relaxed max-w-sm mx-auto">
+            This order is currently frozen under dispute review and cannot accept new checkout deposits.
+          </p>
+          <div className="mt-6">
+            <Link
+              href={getTrackerPath()}
+              className={`${secondaryButtonClass} w-full sm:w-auto px-6`}
+            >
+              View Order &amp; Dispute Status <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      ) : displayedTxid || isPaid ? (
         <div className={`${cardClass} p-7 text-center`}>
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#10B981] text-[#04130D] shadow-lg shadow-emerald-500/20">
             <Check className="h-7 w-7 stroke-[2.5]" />

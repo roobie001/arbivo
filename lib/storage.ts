@@ -69,6 +69,16 @@ const BUYER_KEY_PREFIX = "arbivo:buyer-key:";
 const NETWORK_KEY = "arbivo:solana-network";
 const RECENT_DEALS_KEY = "arbivo:recent-deals";
 const ORDER_META_PREFIX = "arbivo:order-meta:";
+export const STORAGE_SYNC_EVENT = "arbivo:storage";
+
+function emitStorageSync(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new Event(STORAGE_SYNC_EVENT));
+  } catch {
+    // Ignore event dispatch errors
+  }
+}
 
 export function getOrderBuyerKey(orderId: string): string | null {
   if (typeof window === "undefined" || !orderId) return null;
@@ -117,12 +127,14 @@ export function saveSellerProfile(profile: SellerProfile): void {
   if (profile.seller_secret_token) {
     window.localStorage.setItem(SELLER_TOKEN_KEY, profile.seller_secret_token);
   }
+  emitStorageSync();
 }
 
 export function clearSellerProfile(): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(SELLER_PROFILE_KEY);
   window.localStorage.removeItem(SELLER_TOKEN_KEY);
+  emitStorageSync();
 }
 
 /* ==========================================================================
@@ -192,6 +204,7 @@ export function saveRecentDeal(deal: DealRecord): void {
       updated = [deal, ...current].slice(0, 50);
     }
     window.localStorage.setItem(RECENT_DEALS_KEY, JSON.stringify(updated));
+    emitStorageSync();
   } catch {
     // Ignore storage quota errors
   }
@@ -211,6 +224,7 @@ export function mergeRecentDeals(newDeals: DealRecord[]): void {
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
     window.localStorage.setItem(RECENT_DEALS_KEY, JSON.stringify(merged.slice(0, 50)));
+    emitStorageSync();
   } catch {
     // Ignore storage quota errors
   }
@@ -225,6 +239,7 @@ export function updateDealStatus(id: string, status: string, releaseTxid?: strin
       match.status = status;
       if (releaseTxid) match.release_txid = releaseTxid;
       window.localStorage.setItem(RECENT_DEALS_KEY, JSON.stringify(current));
+      emitStorageSync();
     }
   } catch {
     // Ignore
