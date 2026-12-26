@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Home, PackageSearch, RefreshCw } from "lucide-react";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import { normalizeTokenSymbol } from "@/lib/solana";
 import { PageShell } from "@/components/page-shell";
 import { primaryButtonClass, secondaryButtonClass } from "@/lib/ui";
@@ -24,12 +23,7 @@ async function getOrder(id: string): Promise<EscrowOrder | null> {
   if (!isUuid) return null;
 
   try {
-    let client: SupabaseClient;
-    try {
-      client = getSupabaseAdmin();
-    } catch {
-      client = supabase;
-    }
+    const client = getSupabaseAdmin();
 
     const { data, error } = await client
       .from("escrow_orders")

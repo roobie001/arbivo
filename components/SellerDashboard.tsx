@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -14,7 +14,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import {
   getSolanaNetworkLabel,
   normalizeSolanaNetwork,
@@ -30,11 +30,11 @@ import {
   getRecentDeals,
   getSavedSellerProfile,
   parseOrderMetadata,
+  SELLER_TOKEN_KEY,
   type PayoutStatus,
 } from "@/lib/storage";
 import {
   inputClass,
-  primaryButtonClass,
   secondaryButtonClass,
 } from "@/lib/ui";
 
@@ -74,17 +74,18 @@ function formatBucketFiat(
   return equiv.summary;
 }
 
+type SellerOrderWithKey = EscrowOrder & { sellerKey?: string };
+
 export function SellerDashboard({
   open,
   onClose,
   initialLookup,
 }: SellerDashboardProps) {
   const [profile] = useState(() => getSavedSellerProfile());
-  const [lookupValue, setLookupValue] = useState(
-    initialLookup || profile?.phone || profile?.payout_address || ""
-  );
-  const [orders, setOrders] = useState<EscrowOrder[]>([]);
+  const [lookupValue, setLookupValue] = useState(initialLookup || "");
+  const [orders, setOrders] = useState<SellerOrderWithKey[]>([]);
   const [loading, setLoading] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [prices, setPrices] = useState<TokenPrices | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
@@ -92,67 +93,81 @@ export function SellerDashboard({
     void getTokenPrices().then(setPrices);
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
+  const fetchSellerOrders = useCallback(async () => {
+    const token =
+      profile?.seller_secret_token ||
+      (typeof window !== "undefined"
+        ? window.localStorage.getItem(SELLER_TOKEN_KEY)
+        : null);
 
-    void fetchSellerOrders(lookupValue);
+    if (!token) {
+      setOrders([]);
+      setFetchError(
+        "Save or sync your seller profile to view your escrow payout ledger."
+      );
+      return;
+    }
 
-    const channel = supabase
-      .channel("seller_dashboard_orders")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "escrow_orders" },
-        () => {
-          void fetchSellerOrders(lookupValue);
-        }
-      )
-      .subscribe();
-
-    return () => {
-      void supabase.removeChannel(channel);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, lookupValue]);
-
-  async function fetchSellerOrders(searchVal: string) {
-    const term = searchVal.trim();
-    if (!term && !profile) return;
     setLoading(true);
+    setFetchError(null);
 
     try {
-      let query = supabase.from("escrow_orders").select("*");
-
-      if (profile?.seller_secret_token) {
-        if (term) {
-          query = query.or(
-            `seller_phone.ilike.%${term}%,vendor_address.ilike.%${term}%,seller_wallet_address.ilike.%${term}%,seller_name.ilike.%${term}%`
-          );
-        } else if (profile.payout_address) {
-          query = query.or(
-            `vendor_address.eq.${profile.payout_address},seller_wallet_address.eq.${profile.payout_address},seller_phone.eq.${profile.phone}`
-          );
-        }
-      } else if (term) {
-        query = query.or(
-          `seller_phone.ilike.%${term}%,vendor_address.ilike.%${term}%,seller_wallet_address.ilike.%${term}%,seller_name.ilike.%${term}%`
-        );
-      }
-
-      const { data, error: fetchError } = await query.order("created_at", {
-        ascending: false,
+      const res = await fetch("/api/seller/orders", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-arbivo-seller-token": token,
+        },
+        body: JSON.stringify({}),
+        cache: "no-store",
       });
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        orders?: SellerOrderWithKey[];
+        error?: string;
+      } | null;
 
-      if (fetchError) {
-        throw new Error(fetchError.message);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || "Failed to load seller orders.");
       }
 
-      setOrders(data || []);
+      setOrders(data.orders || []);
     } catch (err) {
-      console.warn("Failed to load seller orders:", err);
+      setFetchError(
+        err instanceof Error ? err.message : "Failed to load seller orders."
+      );
     } finally {
       setLoading(false);
     }
-  }
+  }, [profile?.seller_secret_token]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const initialTimer = window.setTimeout(() => {
+      void fetchSellerOrders();
+    }, 0);
+    const interval = window.setInterval(() => {
+      void fetchSellerOrders();
+    }, 10000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [open, fetchSellerOrders]);
+
+  const filteredOrders = useMemo(() => {
+    const term = lookupValue.trim().toLowerCase();
+    if (!term) return orders;
+    return orders.filter(
+      (ord) =>
+        ord.item_title.toLowerCase().includes(term) ||
+        ord.id.toLowerCase().includes(term) ||
+        ord.status.toLowerCase().includes(term) ||
+        (ord.buyer_name && ord.buyer_name.toLowerCase().includes(term))
+    );
+  }, [orders, lookupValue]);
 
   const { heldBucket, pendingBucket, settledBucket } = useMemo(() => {
     const held: BucketTotals = { usdc: 0, sol: 0 };
@@ -261,12 +276,12 @@ export function SellerDashboard({
           </button>
         </div>
 
-        {/* Search & Lookup Bar */}
+        {/* Filter Bar */}
         <div className="border-b border-white/[0.07] bg-[#090B0E]/80 p-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void fetchSellerOrders(lookupValue);
+              void fetchSellerOrders();
             }}
             className="flex gap-2"
           >
@@ -275,25 +290,15 @@ export function SellerDashboard({
               <input
                 value={lookupValue}
                 onChange={(e) => setLookupValue(e.target.value)}
-                placeholder="Phone or Solana wallet address"
+                placeholder="Filter your orders by item, ID, or status"
                 className={`${inputClass} font-mono text-xs sm:text-sm pl-10 h-11 rounded-xl`}
               />
             </div>
             <button
-              type="submit"
-              disabled={loading}
-              className={`${primaryButtonClass} shrink-0 px-4 text-xs font-semibold`}
-            >
-              {loading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                "Lookup"
-              )}
-            </button>
-            <button
               type="button"
-              onClick={() => void fetchSellerOrders(lookupValue)}
+              onClick={() => void fetchSellerOrders()}
               title="Refresh"
+              disabled={loading}
               className={`${secondaryButtonClass} shrink-0 px-3`}
             >
               <RefreshCw
@@ -301,6 +306,9 @@ export function SellerDashboard({
               />
             </button>
           </form>
+          {fetchError && (
+            <p className="mt-2.5 text-xs text-rose-300">{fetchError}</p>
+          )}
         </div>
 
         {/* Scrollable Content */}
@@ -360,7 +368,7 @@ export function SellerDashboard({
           <div className="rounded-2xl border border-white/[0.08] bg-[#161A22] p-5 overflow-hidden">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                Chronological Payout Ledger ({orders.length})
+                Chronological Payout Ledger ({filteredOrders.length})
               </h3>
               <span className="text-xs text-zinc-400">Sorted by newest</span>
             </div>
@@ -369,14 +377,14 @@ export function SellerDashboard({
               <div className="flex justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
               </div>
-            ) : orders.length === 0 ? (
+            ) : filteredOrders.length === 0 ? (
               <div className="py-10 text-center text-xs text-zinc-400">
-                No orders found for this seller identifier. Create an escrow
-                link or lookup another phone/wallet.
+                No orders found for your seller profile. Create an escrow link
+                or sync your seller profile from another device.
               </div>
             ) : (
               <div className="divide-y divide-white/[0.07]">
-                {orders.map((ord) => {
+                {filteredOrders.map((ord) => {
                   const total = Number(ord.amount) + Number(ord.delivery_fee);
                   const tokenSymbol = normalizeTokenSymbol(ord.token_symbol);
                   const network = normalizeSolanaNetwork(ord.network);
@@ -387,8 +395,7 @@ export function SellerDashboard({
                   const matchingDeal = getRecentDeals().find(
                     (d) => d.id === ord.id
                   );
-                  const sellerKey =
-                    matchingDeal?.sellerKey || profile?.seller_secret_token;
+                  const sellerKey = ord.sellerKey || matchingDeal?.sellerKey;
                   const orderHref = sellerKey
                     ? `/order/${ord.id}?key=${encodeURIComponent(sellerKey)}`
                     : `/order/${ord.id}`;

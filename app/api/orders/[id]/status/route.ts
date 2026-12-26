@@ -28,7 +28,7 @@ export async function GET(
   const { data, error } = await getSupabaseAdmin()
     .from("escrow_orders")
     .select(
-      "id, status, network, token_symbol, reference_pubkey, deposit_txid, fund_txid, release_txid, funded_at, confirmations, delivery_notes"
+      "id, item_title, amount, delivery_fee, delivery_notes, seller_name, seller_phone, seller_id, vendor_address, seller_wallet_address, escrow_vault_address, network, token_symbol, reference_pubkey, buyer_address, buyer_name, buyer_phone, fund_txid, deposit_txid, release_txid, paid_at, funded_at, confirmations, status, created_at"
     )
     .eq("id", id)
     .maybeSingle();
@@ -39,7 +39,7 @@ export async function GET(
     );
   }
   return NextResponse.json(
-    { success: true, ...data },
+    { success: true, order: data, ...data },
     { headers: { "Cache-Control": "no-store, max-age=0" } }
   );
 }

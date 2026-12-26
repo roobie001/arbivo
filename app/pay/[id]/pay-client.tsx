@@ -15,7 +15,7 @@ import {
   Truck,
   Wallet,
 } from "lucide-react";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import {
   explorerTxUrl,
   getSolanaNetworkLabel,
@@ -90,40 +90,17 @@ export function PayClient({ initialOrder }: PayClientProps) {
   useEffect(() => {
     let active = true;
 
-    const channel = supabase
-      .channel(`escrow_orders:pay:${order.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "escrow_orders",
-          filter: `id=eq.${order.id}`,
-        },
-        (payload) => {
-          if (!active) return;
-          const updated = payload.new as EscrowOrder;
-          setOrder(updated);
-          if (
-            updated.status === "HELD_IN_ESCROW" ||
-            updated.status === "DISPATCHED" ||
-            updated.status === "FUNDS_RELEASED"
-          ) {
-            setTxid(updated.deposit_txid || updated.fund_txid || "confirmed");
-            setCheckoutOpen(false);
-            setToastVerified(true);
-          }
-        }
-      )
-      .subscribe();
-
     const interval = window.setInterval(async () => {
       try {
         const res = await fetch(
           `/api/orders/${encodeURIComponent(order.id)}/status?ts=${Date.now()}`,
           {
             cache: "no-store",
-            headers: { "Cache-Control": "no-cache" },
+            credentials: "include",
+            headers: {
+              "Cache-Control": "no-cache",
+              ...(buyerKey ? { "x-arbivo-buyer-key": buyerKey } : {}),
+            },
           }
         );
         if (!res.ok) return;
@@ -150,16 +127,15 @@ export function PayClient({ initialOrder }: PayClientProps) {
           }
         }
       } catch {
-        // Realtime handles main updates
+        // Retry on next interval
       }
     }, 4000);
 
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
       window.clearInterval(interval);
     };
-  }, [order.id]);
+  }, [buyerKey, order.id]);
 
   async function handlePay(event: FormEvent) {
     event.preventDefault();

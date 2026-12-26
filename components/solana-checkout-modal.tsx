@@ -21,7 +21,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import {
   buildSolanaPayUrl,
   formatSolanaPayAmount,
@@ -206,43 +206,6 @@ export function SolanaCheckoutModal({
       window.removeEventListener("focus", handleFocus);
     };
   }, [open, pollVerification]);
-
-  // Supabase Realtime subscription
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-
-    const channel = supabase
-      .channel(`escrow_orders:checkout:${order.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "escrow_orders",
-          filter: `id=eq.${order.id}`,
-        },
-        (payload) => {
-          if (!active) return;
-          const updated = payload.new as EscrowOrder;
-          if (
-            updated.status === "HELD_IN_ESCROW" ||
-            updated.status === "DISPATCHED" ||
-            updated.status === "FUNDS_RELEASED"
-          ) {
-            handleVerifiedSuccess(
-              updated.deposit_txid || updated.fund_txid || "confirmed"
-            );
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      void supabase.removeChannel(channel);
-    };
-  }, [handleVerifiedSuccess, open, order.id]);
 
   async function copy(value: string, name: string) {
     try {

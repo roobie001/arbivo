@@ -76,33 +76,22 @@ create index if not exists idx_escrow_orders_reference_pubkey
 create index if not exists idx_escrow_dispute_messages_order_id
   on escrow_dispute_messages (order_id, created_at);
 
--- 6. Row Level Security & Policies
+-- 6. Row Level Security (Service-role only; zero anon/public policies)
 alter table sellers enable row level security;
 alter table escrow_orders enable row level security;
 alter table escrow_order_secrets enable row level security;
 alter table escrow_dispute_messages enable row level security;
 
 drop policy if exists "Sellers can read their profile by token" on sellers;
-create policy "Sellers can read their profile by token"
-  on sellers for select using (true);
-
 drop policy if exists "Anyone can read escrow orders" on escrow_orders;
-create policy "Anyone can read escrow orders"
-  on escrow_orders for select using (true);
-
 drop policy if exists "Anyone can update escrow orders except release" on escrow_orders;
-create policy "Anyone can update escrow orders except release"
-  on escrow_orders for update
-  using (status not in ('FUNDS_RELEASED'))
-  with check (status not in ('FUNDS_RELEASED'));
-
 drop policy if exists "Anyone can read dispute messages" on escrow_dispute_messages;
-create policy "Anyone can read dispute messages"
-  on escrow_dispute_messages for select using (true);
-
 drop policy if exists "Anyone can insert dispute messages" on escrow_dispute_messages;
-create policy "Anyone can insert dispute messages"
-  on escrow_dispute_messages for insert with check (true);
+
+revoke all on table sellers from anon, authenticated;
+revoke all on table escrow_orders from anon, authenticated;
+revoke all on table escrow_order_secrets from anon, authenticated;
+revoke all on table escrow_dispute_messages from anon, authenticated;
 
 -- 7. Optional Dispute Evidence Storage Bucket (for external image uploads)
 insert into storage.buckets (id, name, public)

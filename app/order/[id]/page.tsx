@@ -25,7 +25,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import {
   explorerTxUrl,
   getHandoverPin,
@@ -108,36 +108,11 @@ function OrderContent({ id }: { id: string }) {
     void getTokenPrices().then(setPrices);
   }, []);
 
-  // Hydrate order and verify seller credentials strictly from URL ?key=
+  // Hydrate order and verify seller credentials strictly from URL #key= or ?key=
   useEffect(() => {
     let active = true;
 
-    async function fetchOrder() {
-      try {
-        const { data, error: fetchError } = await supabase
-          .from("escrow_orders")
-          .select("*")
-          .eq("id", id)
-          .maybeSingle();
-
-        if (!active) return;
-        if (data && !fetchError) {
-          setOrder(data);
-        } else {
-          setNotFound(true);
-        }
-      } catch {
-        if (active) setNotFound(true);
-      } finally {
-        if (active) setLoading(false);
-      }
-    }
-    void fetchOrder();
-
-    // CRITICAL AUTH INVARIANT:
-    // NEVER infer isSeller = true from localStorage.
-    // isSeller is true ONLY when URL ?key= or #key= matches escrow_order_secrets on the server.
-    async function checkSellerAuth() {
+    async function fetchOrderAndAuth() {
       const hashParams =
         typeof window !== "undefined" && window.location.hash.length > 1
           ? new URLSearchParams(window.location.hash.slice(1))
@@ -170,111 +145,131 @@ function OrderContent({ id }: { id: string }) {
         }
       }
 
-      if (!keyToTest) {
-        if (active) {
-          setSellerAuthorized(false);
-          setActiveSellerKey(null);
-        }
-        return;
-      }
-
-      try {
-        const res = await fetch(
-          `/api/orders/${encodeURIComponent(id)}/verify-seller?key=${encodeURIComponent(keyToTest)}`
-        );
-        const data = (await res.json()) as { isSeller?: boolean };
-        if (active) {
-          if (data.isSeller) {
-            setSellerAuthorized(true);
-            setActiveSellerKey(keyToTest);
-          } else {
+      let verifiedSellerKey: string | null = null;
+      if (keyToTest) {
+        try {
+          const res = await fetch(
+            `/api/orders/${encodeURIComponent(id)}/verify-seller?key=${encodeURIComponent(keyToTest)}`
+          );
+          const data = (await res.json()) as { isSeller?: boolean };
+          if (active) {
+            if (data.isSeller) {
+              verifiedSellerKey = keyToTest;
+              setSellerAuthorized(true);
+              setActiveSellerKey(keyToTest);
+            } else {
+              setSellerAuthorized(false);
+              setActiveSellerKey(null);
+            }
+          }
+        } catch {
+          if (active) {
             setSellerAuthorized(false);
             setActiveSellerKey(null);
           }
         }
-      } catch {
-        if (active) {
-          setSellerAuthorized(false);
-          setActiveSellerKey(null);
+      } else if (active) {
+        setSellerAuthorized(false);
+        setActiveSellerKey(null);
+      }
+
+      try {
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(id)}/status?ts=${Date.now()}`,
+          {
+            cache: "no-store",
+            credentials: "include",
+            headers: {
+              "cache-control": "no-cache",
+              ...(verifiedSellerKey
+                ? { "x-arbivo-seller-key": verifiedSellerKey }
+                : {}),
+              ...(resolvedBuyerKey
+                ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+                : {}),
+            },
+          }
+        );
+        const data = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          order?: EscrowOrder;
+        } | null;
+
+        if (!active) return;
+        if (res.ok && data?.success && data.order) {
+          setOrder(data.order);
+        } else {
+          setNotFound(true);
         }
+      } catch {
+        if (active) setNotFound(true);
+      } finally {
+        if (active) setLoading(false);
       }
     }
 
-    void checkSellerAuth();
+    void fetchOrderAndAuth();
     return () => {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, urlKey]);
 
-  // Realtime subscription
-  useEffect(() => {
-    let active = true;
-    const channel = supabase
-      .channel(`escrow_orders:${id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "escrow_orders",
-          filter: `id=eq.${id}`,
-        },
-        (payload) => {
-          if (!active) return;
-          const updated = payload.new as EscrowOrder;
-          setOrder(updated);
-          updateDealStatus(
-            id,
-            updated.status,
-            updated.release_txid ?? undefined
-          );
-        }
-      )
-      .subscribe();
-
-    return () => {
-      active = false;
-      void supabase.removeChannel(channel);
-    };
-  }, [id, urlKey]);
-
-  // Status polling fallback
+  // Status polling via server API
   useEffect(() => {
     let active = true;
     async function refreshStatus() {
       try {
+        const buyerSecret = activeBuyerKey || getOrderBuyerKey(id);
         const response = await fetch(
           `/api/orders/${encodeURIComponent(id)}/status?ts=${Date.now()}`,
           {
             cache: "no-store",
-            headers: { "cache-control": "no-cache" },
+            credentials: "include",
+            headers: {
+              "cache-control": "no-cache",
+              ...(activeSellerKey
+                ? { "x-arbivo-seller-key": activeSellerKey }
+                : {}),
+              ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
+            },
           }
         );
         if (!response.ok) return;
         const data = (await response.json()) as {
+          order?: EscrowOrder;
           status?: EscrowOrder["status"];
           deposit_txid?: string | null;
           fund_txid?: string | null;
           release_txid?: string | null;
           delivery_notes?: string | null;
         };
-        if (active && data.status) {
-          setOrder((current) =>
-            current
-              ? {
-                  ...current,
-                  status: data.status!,
-                  deposit_txid: data.deposit_txid ?? current.deposit_txid,
-                  fund_txid: data.fund_txid ?? current.fund_txid,
-                  release_txid: data.release_txid ?? current.release_txid,
-                  delivery_notes: data.delivery_notes ?? current.delivery_notes,
-                }
-              : current
-          );
+        if (active) {
+          if (data.order) {
+            setOrder(data.order);
+            updateDealStatus(
+              id,
+              data.order.status,
+              data.order.release_txid ?? undefined
+            );
+          } else if (data.status) {
+            setOrder((current) =>
+              current
+                ? {
+                    ...current,
+                    status: data.status!,
+                    deposit_txid: data.deposit_txid ?? current.deposit_txid,
+                    fund_txid: data.fund_txid ?? current.fund_txid,
+                    release_txid: data.release_txid ?? current.release_txid,
+                    delivery_notes:
+                      data.delivery_notes ?? current.delivery_notes,
+                  }
+                : current
+            );
+          }
         }
       } catch {
-        // Realtime handles main sync
+        // Retry on next interval
       }
     }
 
@@ -283,7 +278,7 @@ function OrderContent({ id }: { id: string }) {
       active = false;
       window.clearInterval(interval);
     };
-  }, [id]);
+  }, [activeBuyerKey, activeSellerKey, id]);
 
   async function copyTrackingLink() {
     const url = `${window.location.origin}/order/${id}`;
