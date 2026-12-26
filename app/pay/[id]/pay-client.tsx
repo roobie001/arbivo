@@ -28,6 +28,7 @@ import {
 import {
   getBrowserSolanaProvider,
   signBuyerWalletProof,
+  subscribeBrowserSolanaProvider,
 } from "@/lib/browser-wallet";
 import {
   formatTokenAmount,
@@ -91,7 +92,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const [verifyingWallet, setVerifyingWallet] = useState(false);
 
   const hasBrowserWallet = useSyncExternalStore(
-    () => () => undefined,
+    subscribeBrowserSolanaProvider,
     () => Boolean(getBrowserSolanaProvider()),
     () => false
   );

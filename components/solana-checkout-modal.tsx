@@ -50,6 +50,7 @@ import {
 import {
   getBrowserSolanaProvider,
   signBuyerWalletProof,
+  subscribeBrowserSolanaProvider,
 } from "@/lib/browser-wallet";
 import {
   formatTokenAmount,
@@ -105,10 +106,11 @@ export function SolanaCheckoutModal({
   const [submittedWalletTx, setSubmittedWalletTx] = useState<string | null>(
     null
   );
+  const [showManualNudge, setShowManualNudge] = useState(false);
   const effectiveProvenWallet = provenWallet ?? order.buyer_wallet ?? null;
 
   const hasBrowserWallet = useSyncExternalStore(
-    () => () => undefined,
+    subscribeBrowserSolanaProvider,
     () => Boolean(getBrowserSolanaProvider()),
     () => false
   );
@@ -124,6 +126,12 @@ export function SolanaCheckoutModal({
     if (!open) return;
     redirectedRef.current = false;
     void getTokenPrices().then(setPrices);
+    const nudgeTimer = window.setTimeout(() => {
+      setShowManualNudge(true);
+    }, 9000);
+    return () => {
+      window.clearTimeout(nudgeTimer);
+    };
   }, [open]);
 
   const handleVerifiedSuccess = useCallback(
@@ -838,6 +846,27 @@ export function SolanaCheckoutModal({
                     Check
                   </button>
                 </div>
+
+                {showManualNudge && !effectiveProvenWallet && (
+                  <div className="mt-3 rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] p-3 text-left text-xs text-sky-100">
+                    <p className="font-semibold text-white">
+                      Already paid from Phantom or mobile wallet?
+                    </p>
+                    <p className="mt-1 text-[11px] text-zinc-300 leading-relaxed">
+                      Wallets that strip Solana Pay reference keys cannot
+                      auto-match unless your wallet ownership was verified first.
+                      Paste your transaction signature in Manual Transfer to
+                      confirm immediately.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setTab("manual")}
+                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/40 bg-[#090B0E] px-3 py-1.5 text-[11px] font-semibold text-[#38BDF8] hover:bg-[#161A22]"
+                    >
+                      Already Paid? Paste Transaction Signature →
+                    </button>
+                  </div>
+                )}
 
                 {pollError && (
                   <p

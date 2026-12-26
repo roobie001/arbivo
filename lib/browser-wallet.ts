@@ -26,6 +26,23 @@ export function getBrowserSolanaProvider(): BrowserSolanaProvider | null {
   return win.phantom?.solana ?? win.solflare ?? win.solana ?? null;
 }
 
+export function subscribeBrowserSolanaProvider(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const notify = () => onStoreChange();
+  window.addEventListener("load", notify);
+  window.addEventListener("phantom#initialized", notify);
+  window.addEventListener("solflare#initialized", notify);
+  const t1 = window.setTimeout(notify, 300);
+  const t2 = window.setTimeout(notify, 1200);
+  return () => {
+    window.removeEventListener("load", notify);
+    window.removeEventListener("phantom#initialized", notify);
+    window.removeEventListener("solflare#initialized", notify);
+    window.clearTimeout(t1);
+    window.clearTimeout(t2);
+  };
+}
+
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 1) {
