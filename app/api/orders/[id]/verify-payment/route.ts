@@ -14,6 +14,7 @@ import {
   verifySolanaEscrowDeposit,
 } from "@/lib/solana-verifier";
 import { authenticateOrderActor } from "@/lib/server-auth";
+import { enforceOrderRateLimits } from "@/lib/rate-limit";
 import { parseOrderMetadata } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -143,6 +144,16 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       { status: 400 }
     );
   }
+
+  const rateLimitRes = enforceOrderRateLimits({
+    request,
+    routeName: "verify-payment",
+    orderId: id,
+    perIpLimit: 60,
+    perOrderLimit: 45,
+    windowMs: 60_000,
+  });
+  if (rateLimitRes) return rateLimitRes;
 
   let admin;
   try {
@@ -308,6 +319,16 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       { status: 400 }
     );
   }
+
+  const rateLimitRes = enforceOrderRateLimits({
+    request,
+    routeName: "verify-payment",
+    orderId: id,
+    perIpLimit: 15,
+    perOrderLimit: 10,
+    windowMs: 60_000,
+  });
+  if (rateLimitRes) return rateLimitRes;
 
   const body = (await request.json().catch(() => null)) as {
     signature?: string;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { mergeOrderMetadata, parseOrderMetadata, type DisputeMessage } from "@/lib/storage";
 import { authenticateOrderActor } from "@/lib/server-auth";
+import { enforceOrderRateLimits } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,16 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const rateLimitRes = enforceOrderRateLimits({
+    request,
+    routeName: "status",
+    orderId: id,
+    perIpLimit: 60,
+    perOrderLimit: 45,
+    windowMs: 60_000,
+  });
+  if (rateLimitRes) return rateLimitRes;
+
   const admin = getSupabaseAdmin();
   const actor = await authenticateOrderActor(admin, request, id);
 
@@ -101,6 +112,16 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const rateLimitRes = enforceOrderRateLimits({
+    request,
+    routeName: "status",
+    orderId: id,
+    perIpLimit: 20,
+    perOrderLimit: 12,
+    windowMs: 60_000,
+  });
+  if (rateLimitRes) return rateLimitRes;
+
   const body = (await request.json().catch(() => null)) as {
     status?: string;
     key?: string;
