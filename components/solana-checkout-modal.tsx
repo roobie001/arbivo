@@ -36,6 +36,7 @@ import {
   getTokenPrices,
   type TokenPrices,
 } from "@/lib/format";
+import { getOrderBuyerKey } from "@/lib/storage";
 import { inputClass, primaryButtonClass } from "@/lib/ui";
 
 type CheckoutTab = "scan" | "manual";
@@ -44,12 +45,14 @@ export function SolanaCheckoutModal({
   open,
   order,
   amount,
+  buyerKey,
   onClose,
   onPaymentSubmitted,
 }: {
   open: boolean;
   order: EscrowOrder;
   amount: number;
+  buyerKey?: string | null;
   onClose: () => void;
   onPaymentSubmitted: (signature: string) => void;
 }) {
@@ -133,11 +136,18 @@ export function SolanaCheckoutModal({
     inFlightRef.current = true;
 
     try {
+      const resolvedBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
       const res = await fetch(
         `/api/orders/${encodeURIComponent(order.id)}/verify-payment?ts=${Date.now()}`,
         {
           cache: "no-store",
-          headers: { "Cache-Control": "no-cache" },
+          credentials: "include",
+          headers: {
+            "Cache-Control": "no-cache",
+            ...(resolvedBuyerKey
+              ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+              : {}),
+          },
         }
       );
 
@@ -172,7 +182,7 @@ export function SolanaCheckoutModal({
     } finally {
       inFlightRef.current = false;
     }
-  }, [handleVerifiedSuccess, open, order.id]);
+  }, [buyerKey, handleVerifiedSuccess, open, order.id]);
 
   // Live on-chain polling (immediate + 3000ms interval + visibilitychange/focus re-poll)
   useEffect(() => {
@@ -241,12 +251,22 @@ export function SolanaCheckoutModal({
 
     setVerifyingSig(true);
     try {
+      const resolvedBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
       const response = await fetch(
         `/api/orders/${encodeURIComponent(order.id)}/verify-payment`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ signature: cleanSig }),
+          credentials: "include",
+          headers: {
+            "Content-Type": "application/json",
+            ...(resolvedBuyerKey
+              ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+              : {}),
+          },
+          body: JSON.stringify({
+            signature: cleanSig,
+            ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
+          }),
         }
       );
 

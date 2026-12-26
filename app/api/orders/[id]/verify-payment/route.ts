@@ -10,6 +10,7 @@ import {
   findVaultRecentConfirmedSignatures,
   verifySolanaEscrowDeposit,
 } from "@/lib/solana-verifier";
+import { authenticateOrderActor } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -130,7 +131,7 @@ async function recordVerifiedDeposit(
   });
 }
 
-export async function GET(_request: NextRequest, { params }: RouteContext) {
+export async function GET(request: NextRequest, { params }: RouteContext) {
   const { id } = await params;
   if (!id) {
     return NextResponse.json(
@@ -152,6 +153,17 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
             : "Supabase admin client is not configured.",
       },
       { status: 500 }
+    );
+  }
+
+  const actor = await authenticateOrderActor(admin, request, id);
+  if (actor.role !== "buyer") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Buyer authorization key is required to verify payment.",
+      },
+      { status: 403 }
     );
   }
 
@@ -313,6 +325,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const body = (await request.json().catch(() => null)) as {
     signature?: string;
     txid?: string;
+    buyerKey?: string;
   } | null;
   const rawSig = (body?.signature ?? body?.txid)?.trim();
 
@@ -340,6 +353,19 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
             : "Supabase admin client is not configured.",
       },
       { status: 500 }
+    );
+  }
+
+  const actor = await authenticateOrderActor(admin, request, id, {
+    bodyBuyerKey: body?.buyerKey,
+  });
+  if (actor.role !== "buyer") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Buyer authorization key is required to verify payment.",
+      },
+      { status: 403 }
     );
   }
 

@@ -78,6 +78,9 @@ function OrderContent({ id }: { id: string }) {
   const [activeBuyerKey, setActiveBuyerKey] = useState<string | null>(() =>
     getOrderBuyerKey(id)
   );
+  const [authenticatedRole, setAuthenticatedRole] = useState<
+    "buyer" | "seller" | null
+  >(null);
   const [sellerDashOpen, setSellerDashOpen] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
@@ -192,12 +195,15 @@ function OrderContent({ id }: { id: string }) {
         );
         const data = (await res.json().catch(() => null)) as {
           success?: boolean;
+          authenticated?: boolean;
+          role?: "buyer" | "seller";
           order?: EscrowOrder;
         } | null;
 
         if (!active) return;
         if (res.ok && data?.success && data.order) {
           setOrder(data.order);
+          setAuthenticatedRole(data.authenticated ? (data.role ?? null) : null);
         } else {
           setNotFound(true);
         }
@@ -237,6 +243,8 @@ function OrderContent({ id }: { id: string }) {
         );
         if (!response.ok) return;
         const data = (await response.json()) as {
+          authenticated?: boolean;
+          role?: "buyer" | "seller";
           order?: EscrowOrder;
           status?: EscrowOrder["status"];
           deposit_txid?: string | null;
@@ -245,6 +253,7 @@ function OrderContent({ id }: { id: string }) {
           delivery_notes?: string | null;
         };
         if (active) {
+          setAuthenticatedRole(data.authenticated ? (data.role ?? null) : null);
           if (data.order) {
             setOrder(data.order);
             updateDealStatus(
@@ -437,10 +446,18 @@ function OrderContent({ id }: { id: string }) {
     }
     setBusy(true);
     try {
+      const buyerSecret = activeBuyerKey || getOrderBuyerKey(id);
       const response = await fetch(`/api/orders/${id}/verify-payment`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ signature: sig }),
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
+        },
+        body: JSON.stringify({
+          signature: sig,
+          ...(buyerSecret ? { buyerKey: buyerSecret } : {}),
+        }),
       });
       const data = (await response.json()) as {
         success?: boolean;
@@ -541,7 +558,10 @@ function OrderContent({ id }: { id: string }) {
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
   const networkLabel = getSolanaNetworkLabel(network);
-  const total = Number(order.amount) + Number(order.delivery_fee);
+  const hasAmount = order.amount !== undefined && order.amount !== null;
+  const total = hasAmount
+    ? Number(order.amount) + Number(order.delivery_fee || 0)
+    : 0;
   const stageIndex = Math.max(
     0,
     stages.findIndex(([status]) => status === order.status)
@@ -552,12 +572,13 @@ function OrderContent({ id }: { id: string }) {
   const isHeld = order.status === "HELD_IN_ESCROW";
   const isPending = order.status === "PENDING_PAYMENT";
 
-  // Strict role isolation: Seller Mode ONLY if verified via ?key=
+  // Strict role isolation: Seller Mode ONLY if verified via ?key= / #key=
   const isSeller = Boolean(sellerAuthorized && activeSellerKey);
   const isBuyer = !isSeller;
+  const isAuthenticatedBuyer = isBuyer && authenticatedRole === "buyer";
 
-  // Deterministic 4-Digit Handover PIN (ONLY computed/rendered in Buyer Mode)
-  const handoverPin = isBuyer ? getHandoverPin(order.id) : "";
+  // Deterministic 4-Digit Handover PIN (ONLY computed/rendered for authenticated Buyer Mode)
+  const handoverPin = isAuthenticatedBuyer ? getHandoverPin(order.id) : "";
   const pinDigits = handoverPin ? handoverPin.split("") : [];
 
   const depositTxid = order.deposit_txid || order.fund_txid;
@@ -701,10 +722,18 @@ function OrderContent({ id }: { id: string }) {
           {order.item_title}
         </h1>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-zinc-400">
-          <strong className="font-mono text-2xl font-bold tabular-nums text-emerald-400">
-            {formatTokenAmount(total, tokenSymbol)}
-          </strong>
-          <span>·</span>
+          {hasAmount ? (
+            <>
+              <strong className="font-mono text-2xl font-bold tabular-nums text-emerald-400">
+                {formatTokenAmount(total, tokenSymbol)}
+              </strong>
+              <span>·</span>
+            </>
+          ) : (
+            <span className="rounded-full border border-white/[0.1] bg-[#161A22] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-300">
+              Private Escrow Status
+            </span>
+          )}
           <span>
             Sold by{" "}
             <strong className="text-zinc-200 font-semibold">
@@ -712,9 +741,11 @@ function OrderContent({ id }: { id: string }) {
             </strong>
           </span>
         </div>
-        <p className="font-mono text-xs font-medium text-zinc-400 mt-1 tabular-nums">
-          {formatTokenEquivalents(total, tokenSymbol, prices).summary}
-        </p>
+        {hasAmount && (
+          <p className="font-mono text-xs font-medium text-zinc-400 mt-1 tabular-nums">
+            {formatTokenEquivalents(total, tokenSymbol, prices).summary}
+          </p>
+        )}
       </div>
 
       {/* Disputed Alert Banner */}
@@ -1042,6 +1073,7 @@ function OrderContent({ id }: { id: string }) {
           {released && (
             <SellerSettlementCard
               order={order}
+              sellerKey={activeSellerKey}
               onSettlementUpdated={(newStat, releaseTxid) => {
                 setOrder((prev) =>
                   prev
@@ -1067,7 +1099,23 @@ function OrderContent({ id }: { id: string }) {
       {/* =========================================================================
           BUYER MODE (isSeller = false)
           ========================================================================= */}
-      {isBuyer && (
+      {isBuyer && !isAuthenticatedBuyer && (
+        <div className="mb-5 rounded-2xl border border-white/[0.08] bg-[#11141A] p-5 text-xs text-zinc-300 leading-relaxed">
+          <p className="font-semibold text-white text-sm">
+            Public Escrow Status View
+          </p>
+          <p className="mt-1.5 text-zinc-400">
+            Amounts, transaction signatures, delivery PIN, and release controls
+            are hidden from unauthenticated links. To manage this escrow, open
+            this page from your checkout browser or paste your saved{" "}
+            <code className="font-mono text-emerald-400">#buyerKey=</code> or{" "}
+            <code className="font-mono text-emerald-400">#key=</code> tracker
+            link.
+          </p>
+        </div>
+      )}
+
+      {isAuthenticatedBuyer && (
         <div className="mb-5 space-y-5">
           {!released && (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] p-4 text-xs text-zinc-200">
@@ -1253,7 +1301,7 @@ function OrderContent({ id }: { id: string }) {
       {/* =========================================================================
           TIMESTAMPED ESCROW RECEIPT
           ========================================================================= */}
-      {released && (
+      {released && (isSeller || isAuthenticatedBuyer) && (
         <div className={`${cardClass} mb-5 overflow-hidden p-6`}>
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
             <div className="flex items-center gap-2.5">
@@ -1488,6 +1536,8 @@ function OrderContent({ id }: { id: string }) {
         open={disputeDrawerOpen}
         order={order}
         isSeller={isSeller}
+        sellerKey={activeSellerKey}
+        buyerKey={activeBuyerKey}
         onClose={() => setDisputeDrawerOpen(false)}
         onStatusUpdated={(newStatus) => {
           setOrder((prev) => (prev ? { ...prev, status: newStatus } : prev));

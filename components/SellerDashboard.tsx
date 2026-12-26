@@ -207,10 +207,19 @@ export function SellerDashboard({
   async function confirmWalletReceipt(orderId: string) {
     setUpdatingId(orderId);
     try {
+      const orderMatch = orders.find((o) => o.id === orderId);
+      const dealMatch = getRecentDeals().find((d) => d.id === orderId);
+      const orderSellerKey = orderMatch?.sellerKey || dealMatch?.sellerKey;
       const res = await fetch(`/api/orders/${orderId}/meta`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(orderSellerKey
+            ? { "x-arbivo-seller-key": orderSellerKey }
+            : {}),
+        },
         body: JSON.stringify({
+          ...(orderSellerKey ? { key: orderSellerKey } : {}),
           payout_status: "SETTLED",
           settled_at: new Date().toISOString(),
         }),

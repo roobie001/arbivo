@@ -1,7 +1,7 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { mergeOrderMetadata, parseOrderMetadata, type DisputeMessage } from "@/lib/storage";
+import { authenticateOrderActor } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -13,33 +13,85 @@ const transitions: Record<string, Set<string>> = {
 };
 const allowed = new Set(["DISPATCHED", "DISPUTED"]);
 
-function matchesSecret(value: unknown, expected: string): boolean {
-  if (typeof value !== "string") return false;
-  const actual = Buffer.from(value, "utf8");
-  const target = Buffer.from(expected, "utf8");
-  return actual.length === target.length && timingSafeEqual(actual, target);
+function isSafePhotoUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (trimmed.length === 0 || trimmed.length > 6_000_000) return false;
+  return (
+    trimmed.startsWith("data:image/") ||
+    trimmed.startsWith("https://")
+  );
 }
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const { data, error } = await getSupabaseAdmin()
+  const admin = getSupabaseAdmin();
+  const actor = await authenticateOrderActor(admin, request, id);
+
+  const { data, error } = await admin
     .from("escrow_orders")
     .select(
       "id, item_title, amount, delivery_fee, delivery_notes, seller_name, seller_phone, seller_id, vendor_address, seller_wallet_address, escrow_vault_address, network, token_symbol, reference_pubkey, buyer_address, buyer_name, buyer_phone, fund_txid, deposit_txid, release_txid, paid_at, funded_at, confirmations, status, created_at"
     )
     .eq("id", id)
     .maybeSingle();
+
   if (error || !data) {
     return NextResponse.json(
       { success: false, error: "Order not found." },
       { status: 404 }
     );
   }
+
+  // Strip txids, verified amounts, and personal data for unauthenticated callers
+  if (!actor.role) {
+    const publicOrder = {
+      id: data.id,
+      item_title: data.item_title,
+      seller_name: data.seller_name,
+      network: data.network,
+      token_symbol: data.token_symbol,
+      status: data.status,
+      created_at: data.created_at,
+    };
+    return NextResponse.json(
+      {
+        success: true,
+        authenticated: false,
+        id: data.id,
+        status: data.status,
+        network: data.network,
+        token_symbol: data.token_symbol,
+        order: publicOrder,
+      },
+      { headers: { "Cache-Control": "no-store, max-age=0" } }
+    );
+  }
+
+  // Asymmetric privacy: mask buyer PII from seller until deposit is confirmed
+  const isPending =
+    data.status === "PENDING_PAYMENT" || data.status === "AWAITING_PAYMENT";
+  const scopedOrder =
+    actor.role === "seller" && isPending
+      ? {
+          ...data,
+          buyer_name: null,
+          buyer_phone: null,
+          buyer_address: null,
+        }
+      : data;
+
   return NextResponse.json(
-    { success: true, order: data, ...data },
+    {
+      success: true,
+      authenticated: true,
+      role: actor.role,
+      order: scopedOrder,
+      ...scopedOrder,
+    },
     { headers: { "Cache-Control": "no-store, max-age=0" } }
   );
 }
@@ -52,6 +104,7 @@ export async function POST(
   const body = (await request.json().catch(() => null)) as {
     status?: string;
     key?: string;
+    buyerKey?: string;
     rider_phone?: string;
     waybill_notes?: string;
     digital_pickup?: boolean;
@@ -70,6 +123,18 @@ export async function POST(
   }
 
   const admin = getSupabaseAdmin();
+  const actor = await authenticateOrderActor(admin, request, id, {
+    bodyKey: body.key,
+    bodyBuyerKey: body.buyerKey,
+  });
+
+  if (!actor.role) {
+    return NextResponse.json(
+      { success: false, error: "Per-order authorization key is required." },
+      { status: 403 }
+    );
+  }
+
   const { data: order, error: readError } = await admin
     .from("escrow_orders")
     .select("status, delivery_notes")
@@ -106,13 +171,7 @@ export async function POST(
   const patch: Record<string, unknown> = {};
 
   if (body.status === "DISPATCHED") {
-    const { data: secret } = await admin
-      .from("escrow_order_secrets")
-      .select("seller_secret_key")
-      .eq("order_id", id)
-      .maybeSingle();
-
-    if (!secret || !matchesSecret(body.key, secret.seller_secret_key)) {
+    if (actor.role !== "seller") {
       return NextResponse.json(
         { success: false, error: "Seller authorization is required." },
         { status: 403 }
@@ -151,6 +210,13 @@ export async function POST(
     const category = body.dispute_category?.trim() || "Item not delivered";
     patch.dispute_category = category;
 
+    if (body.photoUrl !== undefined && !isSafePhotoUrl(body.photoUrl)) {
+      return NextResponse.json(
+        { success: false, error: "Invalid dispute photo format or size." },
+        { status: 400 }
+      );
+    }
+
     if (body.message) {
       const { metadata } = parseOrderMetadata(order.delivery_notes);
       const thread = Array.isArray(metadata.dispute_thread)
@@ -158,7 +224,7 @@ export async function POST(
         : [];
       const newMsg: DisputeMessage = {
         id: `msg_${Date.now()}`,
-        sender: body.sender === "seller" ? "seller" : "buyer",
+        sender: actor.role === "seller" ? "seller" : "buyer",
         text: body.message.trim(),
         photoUrl: body.photoUrl,
         createdAt: new Date().toISOString(),

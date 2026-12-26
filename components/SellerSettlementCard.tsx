@@ -27,12 +27,14 @@ import { cardClass, inputClass, primaryButtonClass } from "@/lib/ui";
 
 interface SellerSettlementCardProps {
   order: EscrowOrder;
+  sellerKey?: string | null;
   onSettlementUpdated?: (newStatus: PayoutStatus, releaseTxid?: string) => void;
   onRetryPayout?: () => Promise<void>;
 }
 
 export function SellerSettlementCard({
   order,
+  sellerKey,
   onSettlementUpdated,
   onRetryPayout,
 }: SellerSettlementCardProps) {
@@ -92,8 +94,12 @@ export function SellerSettlementCard({
       const now = new Date().toISOString();
       const res = await fetch(`/api/orders/${order.id}/meta`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(sellerKey ? { "x-arbivo-seller-key": sellerKey } : {}),
+        },
         body: JSON.stringify({
+          ...(sellerKey ? { key: sellerKey } : {}),
           payout_status: "SETTLED",
           settled_at: now,
           ...(trimmedSig ? { release_txid: trimmedSig } : {}),

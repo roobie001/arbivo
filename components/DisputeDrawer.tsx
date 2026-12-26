@@ -15,7 +15,11 @@ import {
   X,
 } from "lucide-react";
 import type { EscrowOrder } from "@/lib/supabase";
-import { parseOrderMetadata, type DisputeMessage } from "@/lib/storage";
+import {
+  getOrderBuyerKey,
+  parseOrderMetadata,
+  type DisputeMessage,
+} from "@/lib/storage";
 import {
   inputClass,
   labelClass,
@@ -27,6 +31,8 @@ interface DisputeDrawerProps {
   open: boolean;
   order: EscrowOrder;
   isSeller: boolean;
+  sellerKey?: string | null;
+  buyerKey?: string | null;
   onClose: () => void;
   onStatusUpdated: (newStatus: "DISPUTED") => void;
 }
@@ -42,6 +48,8 @@ export function DisputeDrawer({
   open,
   order,
   isSeller,
+  sellerKey,
+  buyerKey,
   onClose,
   onStatusUpdated,
 }: DisputeDrawerProps) {
@@ -108,9 +116,21 @@ export function DisputeDrawer({
 
     setSubmittingDispute(true);
     try {
+      const resolvedBuyerKey = !isSeller
+        ? buyerKey ?? getOrderBuyerKey(order.id)
+        : null;
       const response = await fetch(`/api/orders/${order.id}/status`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(isSeller && sellerKey
+            ? { "x-arbivo-seller-key": sellerKey }
+            : {}),
+          ...(resolvedBuyerKey
+            ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+            : {}),
+        },
         body: JSON.stringify({
           status: "DISPUTED",
           dispute_category: selectedReason,
@@ -118,6 +138,8 @@ export function DisputeDrawer({
             initialStatement.trim() || `Dispute raised: ${selectedReason}`,
           photoUrl: photoPreview ?? undefined,
           sender: isSeller ? "seller" : "buyer",
+          ...(isSeller && sellerKey ? { key: sellerKey } : {}),
+          ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
         }),
       });
 
@@ -157,11 +179,25 @@ export function DisputeDrawer({
     };
 
     try {
+      const resolvedBuyerKey = !isSeller
+        ? buyerKey ?? getOrderBuyerKey(order.id)
+        : null;
       const res = await fetch(`/api/orders/${order.id}/meta`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(isSeller && sellerKey
+            ? { "x-arbivo-seller-key": sellerKey }
+            : {}),
+          ...(resolvedBuyerKey
+            ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+            : {}),
+        },
         body: JSON.stringify({
           disputeMessage: disputeMsg,
+          ...(isSeller && sellerKey ? { key: sellerKey } : {}),
+          ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
         }),
       });
 

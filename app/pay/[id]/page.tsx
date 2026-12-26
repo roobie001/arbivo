@@ -27,7 +27,9 @@ async function getOrder(id: string): Promise<EscrowOrder | null> {
 
     const { data, error } = await client
       .from("escrow_orders")
-      .select("*")
+      .select(
+        "id, item_title, amount, delivery_fee, seller_name, seller_id, vendor_address, seller_wallet_address, escrow_vault_address, network, token_symbol, reference_pubkey, status, created_at"
+      )
       .eq("id", cleanId)
       .maybeSingle();
 
@@ -38,7 +40,21 @@ async function getOrder(id: string): Promise<EscrowOrder | null> {
       return null;
     }
 
-    return data as EscrowOrder;
+    // Strip txids and personal data before passing checkout props to the unauthenticated /pay page
+    return {
+      ...data,
+      delivery_notes: null,
+      seller_phone: "",
+      buyer_address: null,
+      buyer_name: null,
+      buyer_phone: null,
+      fund_txid: null,
+      deposit_txid: null,
+      release_txid: null,
+      paid_at: null,
+      funded_at: null,
+      confirmations: 0,
+    } as EscrowOrder;
   } catch (err) {
     console.error("[PayPage:Server] Failed to fetch order:", err);
     return null;

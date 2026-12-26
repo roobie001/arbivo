@@ -565,6 +565,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
           open={checkoutOpen}
           order={order}
           amount={total}
+          buyerKey={buyerKey}
           onClose={() => setCheckoutOpen(false)}
           onPaymentSubmitted={(sig) => recordFunding(sig)}
         />
