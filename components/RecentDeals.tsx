@@ -247,7 +247,9 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
                   <Link
                     href={`/order/${deal.id}${
                       deal.sellerKey
-                        ? `?key=${encodeURIComponent(deal.sellerKey)}`
+                        ? `#key=${encodeURIComponent(deal.sellerKey)}`
+                        : deal.buyerKey
+                        ? `#buyerKey=${encodeURIComponent(deal.buyerKey)}`
                         : ""
                     }`}
                     className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300 hover:underline"

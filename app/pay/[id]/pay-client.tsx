@@ -31,7 +31,12 @@ import {
 } from "@/lib/format";
 import { DEFAULT_DIAL_CODE, toE164 } from "@/lib/phone";
 import { VAULT_NAME } from "@/lib/constants";
-import { saveBuyerProfile, saveRecentDeal } from "@/lib/storage";
+import {
+  getOrderBuyerKey,
+  saveBuyerProfile,
+  saveOrderBuyerKey,
+  saveRecentDeal,
+} from "@/lib/storage";
 import {
   cardClass,
   inputClass,
@@ -70,6 +75,9 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [toastVerified, setToastVerified] = useState(false);
   const [prices, setPrices] = useState<TokenPrices | null>(null);
+  const [buyerKey, setBuyerKey] = useState<string | null>(() =>
+    getOrderBuyerKey(initialOrder.id)
+  );
 
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
@@ -181,28 +189,43 @@ export function PayClient({ initialOrder }: PayClientProps) {
 
     setSubmitting(true);
     try {
+      const existingBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
       const res = await fetch(
         `/api/orders/${encodeURIComponent(order.id)}/buyer`,
         {
           method: "PATCH",
-          headers: { "content-type": "application/json" },
+          credentials: "include",
+          headers: {
+            "content-type": "application/json",
+            ...(existingBuyerKey
+              ? { "x-arbivo-buyer-key": existingBuyerKey }
+              : {}),
+          },
           body: JSON.stringify({
             buyer_name: buyerName.trim(),
             buyer_phone: phone,
             buyer_address: trimmedAddress || null,
             delivery_note: trimmedLandmark || null,
+            ...(existingBuyerKey ? { buyerKey: existingBuyerKey } : {}),
           }),
         }
       );
 
       const data = (await res.json().catch(() => null)) as {
         success?: boolean;
+        buyerKey?: string;
         error?: string;
       } | null;
 
       if (!res.ok || !data?.success) {
         setError(data?.error || "Failed to save buyer details.");
         return;
+      }
+
+      const activeKey = data.buyerKey || existingBuyerKey || undefined;
+      if (activeKey) {
+        setBuyerKey(activeKey);
+        saveOrderBuyerKey(order.id, activeKey);
       }
 
       saveRecentDeal({
@@ -215,6 +238,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
         role: "buyer",
         status: order.status,
         created_at: order.created_at,
+        ...(activeKey ? { buyerKey: activeKey } : {}),
         vendor_address: order.seller_wallet_address || order.vendor_address,
       });
 
@@ -226,6 +250,13 @@ export function PayClient({ initialOrder }: PayClientProps) {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function getTrackerPath(): string {
+    const activeKey = buyerKey ?? getOrderBuyerKey(order.id);
+    return activeKey
+      ? `/order/${order.id}#buyerKey=${encodeURIComponent(activeKey)}`
+      : `/order/${order.id}`;
   }
 
   function recordFunding(signature: string) {
@@ -241,7 +272,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
       paid_at: new Date().toISOString(),
       funded_at: new Date().toISOString(),
     }));
-    router.push(`/order/${order.id}`);
+    router.push(getTrackerPath());
   }
 
   const total = Number(order.amount) + Number(order.delivery_fee);
@@ -381,7 +412,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link
-              href={`/order/${order.id}`}
+              href={getTrackerPath()}
               className={`${primaryButtonClass} flex-1`}
             >
               View Order &amp; Track <ArrowRight className="h-4 w-4" />
@@ -546,7 +577,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
 
       <div className="mt-6 text-center">
         <Link
-          href={`/order/${order.id}`}
+          href={getTrackerPath()}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white"
         >
           View public order status tracker <ArrowRight className="h-3.5 w-3.5" />

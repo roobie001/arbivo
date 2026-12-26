@@ -41,7 +41,12 @@ import {
   getTokenPrices,
   type TokenPrices,
 } from "@/lib/format";
-import { parseOrderMetadata, updateDealStatus } from "@/lib/storage";
+import {
+  getOrderBuyerKey,
+  parseOrderMetadata,
+  saveOrderBuyerKey,
+  updateDealStatus,
+} from "@/lib/storage";
 import {
   cardClass,
   inputClass,
@@ -70,11 +75,15 @@ function OrderContent({ id }: { id: string }) {
   const [notFound, setNotFound] = useState(false);
   const [sellerAuthorized, setSellerAuthorized] = useState(false);
   const [activeSellerKey, setActiveSellerKey] = useState<string | null>(null);
+  const [activeBuyerKey, setActiveBuyerKey] = useState<string | null>(() =>
+    getOrderBuyerKey(id)
+  );
   const [sellerDashOpen, setSellerDashOpen] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const [copiedBuyerLink, setCopiedBuyerLink] = useState(false);
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
 
@@ -127,9 +136,40 @@ function OrderContent({ id }: { id: string }) {
 
     // CRITICAL AUTH INVARIANT:
     // NEVER infer isSeller = true from localStorage.
-    // isSeller is true ONLY when URL ?key= matches escrow_order_secrets on the server.
+    // isSeller is true ONLY when URL ?key= or #key= matches escrow_order_secrets on the server.
     async function checkSellerAuth() {
-      const keyToTest = urlKey?.trim();
+      const hashParams =
+        typeof window !== "undefined" && window.location.hash.length > 1
+          ? new URLSearchParams(window.location.hash.slice(1))
+          : null;
+      const hashSellerKey = hashParams?.get("key")?.trim() || null;
+      const hashBuyerKey = hashParams?.get("buyerKey")?.trim() || null;
+      const queryBuyerKey = searchParams.get("buyerKey")?.trim() || null;
+
+      const resolvedBuyerKey =
+        hashBuyerKey || queryBuyerKey || getOrderBuyerKey(id);
+      if (resolvedBuyerKey) {
+        saveOrderBuyerKey(id, resolvedBuyerKey);
+        if (active) setActiveBuyerKey(resolvedBuyerKey);
+      }
+
+      const keyToTest = hashSellerKey || urlKey?.trim() || null;
+      if (typeof window !== "undefined") {
+        if (urlKey && !hashSellerKey) {
+          window.history.replaceState(
+            {},
+            "",
+            `${window.location.pathname}#key=${encodeURIComponent(urlKey.trim())}`
+          );
+        } else if (queryBuyerKey && !hashBuyerKey) {
+          window.history.replaceState(
+            {},
+            "",
+            `${window.location.pathname}#buyerKey=${encodeURIComponent(queryBuyerKey)}`
+          );
+        }
+      }
+
       if (!keyToTest) {
         if (active) {
           setSellerAuthorized(false);
@@ -161,7 +201,15 @@ function OrderContent({ id }: { id: string }) {
     }
 
     void checkSellerAuth();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, urlKey]);
 
+  // Realtime subscription
+  useEffect(() => {
+    let active = true;
     const channel = supabase
       .channel(`escrow_orders:${id}`)
       .on(
@@ -244,6 +292,15 @@ function OrderContent({ id }: { id: string }) {
     setTimeout(() => setCopiedTracking(false), 2000);
   }
 
+  async function copyPrivateBuyerLink() {
+    const key = activeBuyerKey || getOrderBuyerKey(id);
+    if (!key) return;
+    const url = `${window.location.origin}/order/${id}#buyerKey=${encodeURIComponent(key)}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedBuyerLink(true);
+    setTimeout(() => setCopiedBuyerLink(false), 2500);
+  }
+
   async function copyBuyerAddressText(text: string) {
     await navigator.clipboard.writeText(text);
     setCopiedAddress(true);
@@ -316,8 +373,15 @@ function OrderContent({ id }: { id: string }) {
     setBusy(true);
     setError(null);
     try {
+      const buyerSecret = activeBuyerKey || getOrderBuyerKey(id);
       const response = await fetch(`/api/orders/${id}/release`, {
         method: "POST",
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
+        },
+        body: JSON.stringify(buyerSecret ? { buyerKey: buyerSecret } : {}),
       });
       const data = (await response.json()) as {
         success?: boolean;
@@ -1000,7 +1064,6 @@ function OrderContent({ id }: { id: string }) {
                     : prev
                 );
               }}
-              onRetryPayout={releaseFunds}
             />
           )}
         </div>
@@ -1011,6 +1074,42 @@ function OrderContent({ id }: { id: string }) {
           ========================================================================= */}
       {isBuyer && (
         <div className="mb-5 space-y-5">
+          {!released && (
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] p-4 text-xs text-zinc-200">
+              <div className="flex items-start gap-2.5">
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
+                <div>
+                  <p className="font-semibold text-white">
+                    {activeBuyerKey
+                      ? "Save Your Private Buyer Tracker Link"
+                      : "Buyer Authorization Key Required to Release"}
+                  </p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-300">
+                    {activeBuyerKey
+                      ? "Bookmark or copy this link now. Only your private tracker link holds the key needed to release funds or open a dispute on another device."
+                      : "Open this page from the browser where you submitted checkout (or via your saved #buyerKey= tracker link) to confirm delivery and release funds."}
+                  </p>
+                </div>
+              </div>
+              {activeBuyerKey && (
+                <button
+                  type="button"
+                  onClick={() => void copyPrivateBuyerLink()}
+                  className="inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#090B0E] px-3 py-1.5 text-xs font-semibold text-[#38BDF8] hover:bg-[#161A22] transition"
+                >
+                  {copiedBuyerLink ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedBuyerLink
+                    ? "Private Link Copied!"
+                    : "Save Tracker Link"}
+                </button>
+              )}
+            </div>
+          )}
+
           {isHeld && (
             <div
               className={`${cardClass} border-emerald-500/30 bg-emerald-500/[0.06] p-5 text-left`}

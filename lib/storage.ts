@@ -30,6 +30,7 @@ export interface DealRecord {
   status: string;
   created_at: string;
   sellerKey?: string;
+  buyerKey?: string;
   vendor_address?: string;
   release_txid?: string;
 }
@@ -64,9 +65,31 @@ export interface OrderMetadata {
 const SELLER_PROFILE_KEY = "arbivo:seller-profile";
 export const SELLER_TOKEN_KEY = "arbivo:seller-token";
 const BUYER_PROFILE_KEY = "arbivo:buyer-profile";
+const BUYER_KEY_PREFIX = "arbivo:buyer-key:";
 const NETWORK_KEY = "arbivo:solana-network";
 const RECENT_DEALS_KEY = "arbivo:recent-deals";
 const ORDER_META_PREFIX = "arbivo:order-meta:";
+
+export function getOrderBuyerKey(orderId: string): string | null {
+  if (typeof window === "undefined" || !orderId) return null;
+  try {
+    const direct = window.localStorage.getItem(`${BUYER_KEY_PREFIX}${orderId}`);
+    if (direct) return direct;
+    const match = getRecentDeals().find((d) => d.id === orderId && d.buyerKey);
+    return match?.buyerKey ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveOrderBuyerKey(orderId: string, buyerKey: string): void {
+  if (typeof window === "undefined" || !orderId || !buyerKey) return;
+  try {
+    window.localStorage.setItem(`${BUYER_KEY_PREFIX}${orderId}`, buyerKey);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 /* ==========================================================================
    Seller Profile

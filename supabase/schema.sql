@@ -46,10 +46,11 @@ create table if not exists escrow_orders (
   created_at timestamptz not null default now()
 );
 
--- 3. Order Seller Authorization Secrets (service-role only)
+-- 3. Order Buyer & Seller Authorization Secrets (service-role only)
 create table if not exists escrow_order_secrets (
   order_id uuid primary key references escrow_orders (id) on delete cascade,
   seller_secret_key text not null unique,
+  buyer_secret_key text unique,
   created_at timestamptz not null default now()
 );
 
