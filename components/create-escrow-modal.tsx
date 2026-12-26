@@ -278,6 +278,9 @@ export function CreateEscrowModal({
   async function createOrder(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    setResult(null);
+    setSellerResult(null);
+    setWhatsAppUrl(null);
 
     const sellerToken =
       seller?.seller_secret_token ??
@@ -312,7 +315,7 @@ export function CreateEscrowModal({
     if (!vaultAddress) {
       setError(
         vaultError ||
-          "Arbivo escrow vault address is not configured. Set NEXT_PUBLIC_ARBIVO_VAULT_ADDRESS."
+        "Arbivo escrow vault address is not configured. Set NEXT_PUBLIC_ARBIVO_VAULT_ADDRESS."
       );
       return;
     }
@@ -358,9 +361,8 @@ export function CreateEscrowModal({
       }
 
       const payLink = `${window.location.origin}/pay/${data.id}`;
-      const trackLink = `${window.location.origin}/order/${data.id}${
-        data.sellerKey ? `#key=${encodeURIComponent(data.sellerKey)}` : ""
-      }`;
+      const trackLink = `${window.location.origin}/order/${data.id}${data.sellerKey ? `#key=${encodeURIComponent(data.sellerKey)}` : ""
+        }`;
 
       setResult(payLink);
       setSellerResult(trackLink);
@@ -430,6 +432,14 @@ export function CreateEscrowModal({
   const calculatedTotal =
     (Number.parseFloat(itemPrice) || 0) + (Number.parseFloat(deliveryFee) || 0);
 
+  function handleClose() {
+    setResult(null);
+    setSellerResult(null);
+    setWhatsAppUrl(null);
+    setError(null);
+    onClose();
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm p-0 sm:items-center sm:p-4">
       <div
@@ -448,22 +458,20 @@ export function CreateEscrowModal({
                 <button
                   type="button"
                   onClick={() => handleToggleNetwork("devnet")}
-                  className={`rounded-full px-2.5 py-0.5 transition ${
-                    activeNetwork === "devnet"
-                      ? "bg-[#38BDF8]/15 text-[#38BDF8]"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  className={`rounded-full px-2.5 py-0.5 transition ${activeNetwork === "devnet"
+                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    : "text-zinc-400 hover:text-zinc-200"
+                    }`}
                 >
                   Devnet
                 </button>
                 <button
                   type="button"
                   onClick={() => handleToggleNetwork("mainnet-beta")}
-                  className={`rounded-full px-2.5 py-0.5 transition ${
-                    activeNetwork === "mainnet-beta"
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  className={`rounded-full px-2.5 py-0.5 transition ${activeNetwork === "mainnet-beta"
+                    ? "bg-emerald-500/15 text-emerald-400"
+                    : "text-zinc-400 hover:text-zinc-200"
+                    }`}
                 >
                   Mainnet
                 </button>
@@ -475,7 +483,7 @@ export function CreateEscrowModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close"
             className="rounded-xl p-2 text-zinc-400 hover:bg-white/10 hover:text-white shrink-0"
           >
@@ -538,11 +546,10 @@ export function CreateEscrowModal({
                       key={token}
                       type="button"
                       onClick={() => setTokenSymbol(token)}
-                      className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${
-                        tokenSymbol === token
-                          ? "bg-[#10B981] text-[#04130D] font-bold shadow-sm"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
+                      className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${tokenSymbol === token
+                        ? "bg-[#10B981] text-[#04130D] font-bold shadow-sm"
+                        : "text-zinc-400 hover:text-white"
+                        }`}
                     >
                       {token === "USDC" ? "USDC (SPL)" : "SOL (Native)"}
                     </button>
@@ -761,11 +768,10 @@ export function CreateEscrowModal({
               />
               {payoutAddress && (
                 <p
-                  className={`mt-1.5 flex items-center gap-1.5 text-xs ${
-                    isValidSolanaAddress(payoutAddress)
-                      ? "text-emerald-400"
-                      : "text-rose-400"
-                  }`}
+                  className={`mt-1.5 flex items-center gap-1.5 text-xs ${isValidSolanaAddress(payoutAddress)
+                    ? "text-emerald-400"
+                    : "text-rose-400"
+                    }`}
                 >
                   {isValidSolanaAddress(payoutAddress) ? (
                     <Check className="h-3.5 w-3.5 shrink-0" />
@@ -828,6 +834,16 @@ export function CreateEscrowModal({
                 {copiedBuyer ? "Copied!" : "1-Click Copy Link"}
               </button>
 
+              <a
+                href={result}
+                target="_blank"
+                rel="noreferrer"
+                className={`${secondaryButtonClass} flex-1`}
+              >
+                <ExternalLink className="h-4 w-4" />
+                Open Checkout
+              </a>
+
               {whatsAppUrl && (
                 <a
                   href={whatsAppUrl}
@@ -836,7 +852,7 @@ export function CreateEscrowModal({
                   className={`${secondaryButtonClass} flex-1 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/15`}
                 >
                   <ExternalLink className="h-4 w-4" />
-                  Share to WhatsApp
+                  WhatsApp
                 </a>
               )}
             </div>

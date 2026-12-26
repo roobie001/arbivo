@@ -127,7 +127,7 @@ async function handleBuyerUpdate(
         {
           success: false,
           error:
-            "This checkout has already been claimed. Use your saved buyer session or tracker link.",
+            `Checkout for order #${id.slice(0, 8)} has already been claimed. Use your saved buyer session or tracker link.`,
         },
         { status: 403 }
       );
