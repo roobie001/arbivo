@@ -1,66 +1,70 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { hashSecretToken, safeEqual } from "@/lib/server-auth";
+import { extractSellerKey, safeEqual } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 
-// Checks `key` query param (order dashboard secret) or `token` query param (seller profile token).
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-  const key = request.nextUrl.searchParams.get("key");
-  const token = request.nextUrl.searchParams.get("token");
-
-  if (!key && !token) {
+async function verifySellerKey(
+  orderId: string,
+  candidateKey: string | null
+): Promise<NextResponse> {
+  if (!candidateKey) {
     return NextResponse.json({ isSeller: false });
   }
 
   try {
     const admin = getSupabaseAdmin();
+    const { data: secret } = await admin
+      .from("escrow_order_secrets")
+      .select("seller_secret_key")
+      .eq("order_id", orderId)
+      .maybeSingle();
 
-    // Check order-specific seller key
-    if (key) {
-      const { data: secret } = await admin
-        .from("escrow_order_secrets")
-        .select("seller_secret_key")
-        .eq("order_id", id)
-        .maybeSingle();
-
-      if (secret && safeEqual(key, secret.seller_secret_key)) {
-        return NextResponse.json({ isSeller: true, method: "key" });
-      }
-    }
-
-    // Check persistent seller profile token
-    if (token) {
-      const { data: order } = await admin
-        .from("escrow_orders")
-        .select("seller_id")
-        .eq("id", id)
-        .maybeSingle();
-
-      if (order?.seller_id) {
-        const { data: seller } = await admin
-          .from("sellers")
-          .select("seller_token_hash")
-          .eq("id", order.seller_id)
-          .maybeSingle();
-
-        const tokenHash = hashSecretToken(token.trim());
-        if (
-          seller?.seller_token_hash &&
-          safeEqual(tokenHash, seller.seller_token_hash)
-        ) {
-          return NextResponse.json({ isSeller: true, method: "token" });
-        }
-      }
+    if (
+      secret?.seller_secret_key &&
+      safeEqual(candidateKey, secret.seller_secret_key)
+    ) {
+      return NextResponse.json({ isSeller: true, method: "key" });
     }
 
     return NextResponse.json({ isSeller: false });
   } catch (error) {
     console.error("[verify-seller] server error:", error);
-    return NextResponse.json({ isSeller: false }, { status: 500 });
+    return NextResponse.json(
+      {
+        isSeller: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Seller verification failed due to missing server configuration.",
+      },
+      { status: 500 }
+    );
   }
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const body = (await request.json().catch(() => null)) as {
+    key?: unknown;
+  } | null;
+  const candidateKey = extractSellerKey(request, body?.key);
+  return verifySellerKey(id, candidateKey);
+}
+
+// Transitional GET handler; reads x-arbivo-seller-key header or ?key= query param.
+// Never falls back to seller profile tokens.
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const candidateKey =
+    extractSellerKey(request) ??
+    request.nextUrl.searchParams.get("key")?.trim() ??
+    null;
+  return verifySellerKey(id, candidateKey);
 }

@@ -15,12 +15,8 @@ export async function POST(request: NextRequest) {
   } | null;
 
   const headerToken = request.headers.get("x-arbivo-seller-token")?.trim();
-  const authHeader = request.headers.get("authorization");
-  const bearerToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-
   const rawToken =
     headerToken ||
-    bearerToken ||
     (typeof body?.seller_secret_token === "string"
       ? body.seller_secret_token.trim()
       : "");

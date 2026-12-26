@@ -34,13 +34,6 @@ export function setBuyerSecretCookie(
   });
 }
 
-function readBearerToken(request: NextRequest): string | null {
-  const auth = request.headers.get("authorization");
-  if (!auth) return null;
-  const match = auth.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : null;
-}
-
 export function extractBuyerKey(
   request: NextRequest,
   orderId: string,
@@ -56,9 +49,6 @@ export function extractBuyerKey(
   const cookieKey = request.cookies.get(buyerCookieName(orderId))?.value?.trim();
   if (cookieKey) return cookieKey;
 
-  const bearer = readBearerToken(request);
-  if (bearer) return bearer;
-
   return null;
 }
 
@@ -72,9 +62,6 @@ export function extractSellerKey(
   if (typeof bodyKey === "string" && bodyKey.trim()) {
     return bodyKey.trim();
   }
-
-  const bearer = readBearerToken(request);
-  if (bearer) return bearer;
 
   return null;
 }

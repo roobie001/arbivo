@@ -152,7 +152,15 @@ function OrderContent({ id }: { id: string }) {
       if (keyToTest) {
         try {
           const res = await fetch(
-            `/api/orders/${encodeURIComponent(id)}/verify-seller?key=${encodeURIComponent(keyToTest)}`
+            `/api/orders/${encodeURIComponent(id)}/verify-seller`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-arbivo-seller-key": keyToTest,
+              },
+              body: JSON.stringify({ key: keyToTest }),
+            }
           );
           const data = (await res.json()) as { isSeller?: boolean };
           if (active) {

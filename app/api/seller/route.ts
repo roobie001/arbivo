@@ -22,10 +22,6 @@ function readSellerTokenFromRequest(
   const headerToken = request.headers.get("x-arbivo-seller-token")?.trim();
   if (isToken(headerToken)) return headerToken;
 
-  const authHeader = request.headers.get("authorization");
-  const bearer = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if (isToken(bearer)) return bearer;
-
   if (isToken(bodyToken)) return bodyToken.trim();
 
   const queryToken = request.nextUrl.searchParams.get("token")?.trim();

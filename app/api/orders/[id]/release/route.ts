@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import {
@@ -203,6 +204,24 @@ export async function POST(
       explicitReleaseSig = cleanSig;
     }
 
+    const webhookUrl = process.env.ARBIVO_PAYOUT_WEBHOOK_URL?.trim();
+    const webhookSecret = process.env.ARBIVO_PAYOUT_WEBHOOK_SECRET?.trim();
+    if (
+      !explicitReleaseSig &&
+      !isVaultPayoutConfigured() &&
+      webhookUrl &&
+      !webhookSecret
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Server misconfiguration: ARBIVO_PAYOUT_WEBHOOK_SECRET must be set when ARBIVO_PAYOUT_WEBHOOK_URL is configured.",
+        },
+        { status: 500 }
+      );
+    }
+
     // Atomically claim the DISPATCHED order BEFORE transferring vault funds so
     // concurrent release requests cannot execute a double payout.
     const claimedNotes = mergeOrderMetadata(order.delivery_notes, {
@@ -283,18 +302,24 @@ export async function POST(
           { status: 502 }
         );
       }
-    } else if (!payoutTxid && process.env.ARBIVO_PAYOUT_WEBHOOK_URL?.trim()) {
-      const webhookUrl = process.env.ARBIVO_PAYOUT_WEBHOOK_URL.trim();
+    } else if (!payoutTxid && webhookUrl && webhookSecret) {
+      const payloadJson = JSON.stringify({
+        orderId: id,
+        network,
+        tokenSymbol,
+        sellerWalletAddress,
+        amount: totalAmount,
+      });
+      const signatureHex = createHmac("sha256", webhookSecret)
+        .update(payloadJson, "utf8")
+        .digest("hex");
       const payoutRes = await fetch(webhookUrl, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          orderId: id,
-          network,
-          tokenSymbol,
-          sellerWalletAddress,
-          amount: totalAmount,
-        }),
+        headers: {
+          "content-type": "application/json",
+          "x-arbivo-webhook-signature": signatureHex,
+        },
+        body: payloadJson,
         signal: AbortSignal.timeout(8000),
       });
       const payoutJson = (await payoutRes.json().catch(() => null)) as {
