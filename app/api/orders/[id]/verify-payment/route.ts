@@ -297,9 +297,9 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       : null;
 
   if (provenBuyerWallet && order.created_at) {
-    const orderCreatedSec = Math.floor(
-      new Date(order.created_at).getTime() / 1000
-    );
+    // Allow 15s for Solana Devnet validator blockTime clock drift vs DB wall-clock now()
+    const orderCreatedSec =
+      Math.floor(new Date(order.created_at).getTime() / 1000) - 15;
     const vaultLookup = await findVaultRecentConfirmedSignatures(
       expectedVaultAddress,
       network,
@@ -338,68 +338,82 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         .order("created_at", { ascending: true })
         .order("id", { ascending: true });
 
-      const connection = new Connection(getSolanaRpcUrl(network), "confirmed");
+      const sigsToInspect = candidateSigs
+        .filter((sig) => !usedSet.has(sig))
+        .slice(0, 8);
 
-      for (const sig of candidateSigs) {
-        if (usedSet.has(sig)) continue;
+      if (sigsToInspect.length > 0) {
+        const connection = new Connection(getSolanaRpcUrl(network), {
+          commitment: "confirmed",
+          disableRetryOnRateLimit: true,
+        });
 
-        let parsedTx = null;
+        let parsedTxs: Awaited<
+          ReturnType<Connection["getParsedTransactions"]>
+        > = [];
         try {
-          parsedTx = await connection.getParsedTransaction(sig, {
+          parsedTxs = await connection.getParsedTransactions(sigsToInspect, {
             maxSupportedTransactionVersion: 0,
-            commitment: "confirmed",
           });
-        } catch {
-          continue;
+        } catch (err) {
+          if (!lastRpcError) {
+            lastRpcError =
+              err instanceof Error ? err.message : "Solana RPC batch fetch failed.";
+          }
         }
 
-        if (!parsedTx || parsedTx.meta?.err !== null) continue;
-        if (!parsedTx.blockTime || parsedTx.blockTime < orderCreatedSec) {
-          continue;
+        for (let idx = 0; idx < sigsToInspect.length; idx += 1) {
+          const sig = sigsToInspect[idx];
+          const parsedTx = parsedTxs[idx];
+
+          if (!parsedTx || parsedTx.meta?.err !== null) continue;
+          if (!parsedTx.blockTime || parsedTx.blockTime < orderCreatedSec) {
+            continue;
+          }
+
+          const signers = parsedTx.transaction.message.accountKeys
+            .filter((k) => k.signer)
+            .map((k) => k.pubkey.toBase58());
+          if (!signers.includes(provenBuyerWallet)) {
+            continue;
+          }
+
+          const verifyResult = await verifySolanaEscrowDeposit({
+            signature: sig,
+            network,
+            tokenSymbol,
+            expectedVaultAddress,
+            expectedAmount: totalAmount,
+            expectedReference: null,
+          });
+
+          if (
+            !verifyResult.verified ||
+            verifyResult.actualAmount === undefined ||
+            Math.abs(verifyResult.actualAmount - totalAmount) > amountEpsilon
+          ) {
+            continue;
+          }
+
+          // If more than one open order for the same wallet and amount matches, credit oldest ONLY
+          const matchingOpen = (openOrdersForWallet ?? []).filter((openOrd) => {
+            const openTotal =
+              Number(openOrd.amount) + Number(openOrd.delivery_fee || 0);
+            const openCreatedSec = openOrd.created_at
+              ? Math.floor(new Date(openOrd.created_at).getTime() / 1000) - 15
+              : Number.MAX_SAFE_INTEGER;
+            return (
+              openCreatedSec <= parsedTx.blockTime! &&
+              Math.abs(openTotal - verifyResult.actualAmount!) <= amountEpsilon
+            );
+          });
+
+          if (matchingOpen.length > 0 && matchingOpen[0].id !== id) {
+            continue;
+          }
+
+          return recordVerifiedDeposit(id, sig);
         }
-
-        const signers = parsedTx.transaction.message.accountKeys
-          .filter((k) => k.signer)
-          .map((k) => k.pubkey.toBase58());
-        if (!signers.includes(provenBuyerWallet)) {
-          continue;
-        }
-
-        const verifyResult = await verifySolanaEscrowDeposit({
-          signature: sig,
-          network,
-          tokenSymbol,
-          expectedVaultAddress,
-          expectedAmount: totalAmount,
-          expectedReference: null,
-        });
-
-        if (
-          !verifyResult.verified ||
-          verifyResult.actualAmount === undefined ||
-          Math.abs(verifyResult.actualAmount - totalAmount) > amountEpsilon
-        ) {
-          continue;
-        }
-
-        // If more than one open order for the same wallet and amount matches, credit oldest ONLY
-        const matchingOpen = (openOrdersForWallet ?? []).filter((openOrd) => {
-          const openTotal =
-            Number(openOrd.amount) + Number(openOrd.delivery_fee || 0);
-          const openCreatedSec = openOrd.created_at
-            ? Math.floor(new Date(openOrd.created_at).getTime() / 1000)
-            : Number.MAX_SAFE_INTEGER;
-          return (
-            openCreatedSec <= parsedTx.blockTime! &&
-            Math.abs(openTotal - verifyResult.actualAmount!) <= amountEpsilon
-          );
-        });
-
-        if (matchingOpen.length > 0 && matchingOpen[0].id !== id) {
-          continue;
-        }
-
-        return recordVerifiedDeposit(id, sig);
       }
     }
   }
@@ -613,7 +627,10 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   // Verify transaction recency and known buyer wallet signer if recorded on the order
   try {
-    const connection = new Connection(getSolanaRpcUrl(network), "confirmed");
+    const connection = new Connection(getSolanaRpcUrl(network), {
+      commitment: "confirmed",
+      disableRetryOnRateLimit: true,
+    });
     const parsedTx = await connection.getParsedTransaction(rawSig, {
       maxSupportedTransactionVersion: 0,
       commitment: "confirmed",

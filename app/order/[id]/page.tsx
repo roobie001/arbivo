@@ -273,14 +273,14 @@ function OrderContent({ id }: { id: string }) {
             setOrder((current) =>
               current
                 ? {
-                    ...current,
-                    status: data.status!,
-                    deposit_txid: data.deposit_txid ?? current.deposit_txid,
-                    fund_txid: data.fund_txid ?? current.fund_txid,
-                    release_txid: data.release_txid ?? current.release_txid,
-                    delivery_notes:
-                      data.delivery_notes ?? current.delivery_notes,
-                  }
+                  ...current,
+                  status: data.status!,
+                  deposit_txid: data.deposit_txid ?? current.deposit_txid,
+                  fund_txid: data.fund_txid ?? current.fund_txid,
+                  release_txid: data.release_txid ?? current.release_txid,
+                  delivery_notes:
+                    data.delivery_notes ?? current.delivery_notes,
+                }
                 : current
             );
           }
@@ -416,22 +416,22 @@ function OrderContent({ id }: { id: string }) {
       setOrder((current) =>
         current
           ? {
-              ...current,
-              status: "FUNDS_RELEASED",
-              release_txid: resolvedSig ?? current.release_txid,
-              delivery_notes:
-                data.settlementStatus || resolvedSig
-                  ? JSON.stringify({
-                      ...parseOrderMetadata(current.delivery_notes).metadata,
-                      payout_status:
-                        data.settlementStatus ??
-                        (resolvedSig ? "SETTLED" : "PROCESSING"),
-                      ...(resolvedSig
-                        ? { settled_at: new Date().toISOString() }
-                        : {}),
-                    })
-                  : current.delivery_notes,
-            }
+            ...current,
+            status: "FUNDS_RELEASED",
+            release_txid: resolvedSig ?? current.release_txid,
+            delivery_notes:
+              data.settlementStatus || resolvedSig
+                ? JSON.stringify({
+                  ...parseOrderMetadata(current.delivery_notes).metadata,
+                  payout_status:
+                    data.settlementStatus ??
+                    (resolvedSig ? "SETTLED" : "PROCESSING"),
+                  ...(resolvedSig
+                    ? { settled_at: new Date().toISOString() }
+                    : {}),
+                })
+                : current.delivery_notes,
+          }
           : current
       );
     } catch (reason) {
@@ -458,6 +458,7 @@ function OrderContent({ id }: { id: string }) {
       const response = await fetch(`/api/orders/${id}/verify-payment`, {
         method: "POST",
         credentials: "include",
+        signal: AbortSignal.timeout(18_000),
         headers: {
           "content-type": "application/json",
           ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
@@ -482,11 +483,11 @@ function OrderContent({ id }: { id: string }) {
       setOrder((current) =>
         current
           ? {
-              ...current,
-              status: "HELD_IN_ESCROW",
-              deposit_txid: recordedSig,
-              fund_txid: recordedSig,
-            }
+            ...current,
+            status: "HELD_IN_ESCROW",
+            deposit_txid: recordedSig,
+            fund_txid: recordedSig,
+          }
           : current
       );
       setManualSignature("");
@@ -600,8 +601,8 @@ function OrderContent({ id }: { id: string }) {
       : metadata.doorstep_address.trim()
     : order.buyer_address &&
       order.buyer_address.trim() !== "Doorstep Address not specified"
-    ? order.buyer_address.trim()
-    : null;
+      ? order.buyer_address.trim()
+      : null;
 
   const buyerCleanPhone = (order.buyer_phone || "").replace(/\D/g, "");
   const sellerWallet = order.seller_wallet_address || order.vendor_address;
@@ -617,11 +618,10 @@ function OrderContent({ id }: { id: string }) {
             <span>Escrow</span>
           </span>
           <span
-            className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
-              network === "devnet"
-                ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
-            }`}
+            className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${network === "devnet"
+              ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+              : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+              }`}
           >
             {networkLabel}
           </span>
@@ -806,8 +806,8 @@ function OrderContent({ id }: { id: string }) {
             {isDisputed
               ? "DISPUTED"
               : released
-              ? "4 / 4 COMPLETED"
-              : `${stageIndex + 1} / 4 STAGES`}
+                ? "4 / 4 COMPLETED"
+                : `${stageIndex + 1} / 4 STAGES`}
           </span>
         </div>
         <ol className="relative space-y-4">
@@ -822,11 +822,10 @@ function OrderContent({ id }: { id: string }) {
               <li key={status} className="relative flex items-center gap-3.5">
                 {index < stages.length - 1 && (
                   <span
-                    className={`absolute left-[18px] top-9 h-4 w-0.5 -translate-x-1/2 transition-colors ${
-                      isCompleted && !isDisputed
-                        ? "bg-emerald-500/45"
-                        : "bg-white/[0.08]"
-                    }`}
+                    className={`absolute left-[18px] top-9 h-4 w-0.5 -translate-x-1/2 transition-colors ${isCompleted && !isDisputed
+                      ? "bg-emerald-500/45"
+                      : "bg-white/[0.08]"
+                      }`}
                     aria-hidden="true"
                   />
                 )}
@@ -847,13 +846,12 @@ function OrderContent({ id }: { id: string }) {
 
                 <div className="flex flex-col">
                   <span
-                    className={`text-sm ${
-                      isActive
-                        ? "font-bold text-white"
-                        : isCompleted
+                    className={`text-sm ${isActive
+                      ? "font-bold text-white"
+                      : isCompleted
                         ? "font-semibold text-zinc-200"
                         : "text-zinc-500"
-                    }`}
+                      }`}
                   >
                     {label}
                   </span>
@@ -902,11 +900,10 @@ function OrderContent({ id }: { id: string }) {
                 </h3>
               </div>
               <span
-                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                  isPending
-                    ? "border border-white/[0.1] bg-[#161A22] text-zinc-300"
-                    : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                }`}
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${isPending
+                  ? "border border-white/[0.1] bg-[#161A22] text-zinc-300"
+                  : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  }`}
               >
                 {isPending ? "Protected / Masked" : "Unlocked"}
               </span>
@@ -1082,16 +1079,16 @@ function OrderContent({ id }: { id: string }) {
                 setOrder((prev) =>
                   prev
                     ? {
-                        ...prev,
-                        release_txid: releaseTxid ?? prev.release_txid,
-                        delivery_notes: JSON.stringify({
-                          ...parseOrderMetadata(prev.delivery_notes).metadata,
-                          payout_status: newStat,
-                          ...(newStat === "SETTLED"
-                            ? { settled_at: new Date().toISOString() }
-                            : {}),
-                        }),
-                      }
+                      ...prev,
+                      release_txid: releaseTxid ?? prev.release_txid,
+                      delivery_notes: JSON.stringify({
+                        ...parseOrderMetadata(prev.delivery_notes).metadata,
+                        payout_status: newStat,
+                        ...(newStat === "SETTLED"
+                          ? { settled_at: new Date().toISOString() }
+                          : {}),
+                      }),
+                    }
                     : prev
                 );
               }}
@@ -1217,7 +1214,7 @@ function OrderContent({ id }: { id: string }) {
               </div>
 
               {metadata.rider_phone &&
-              metadata.rider_phone !== "Digital / Direct Pickup" ? (
+                metadata.rider_phone !== "Digital / Direct Pickup" ? (
                 <div className="mt-4 flex flex-col items-center justify-center gap-2 sm:flex-row">
                   <a
                     href={`tel:${metadata.rider_phone}`}
@@ -1335,8 +1332,8 @@ function OrderContent({ id }: { id: string }) {
                 <span className="font-mono text-zinc-200 tabular-nums">
                   {order.funded_at || order.paid_at
                     ? new Date(
-                        order.funded_at || order.paid_at!
-                      ).toLocaleString()
+                      order.funded_at || order.paid_at!
+                    ).toLocaleString()
                     : new Date(order.created_at).toLocaleString()}
                 </span>
                 {depositTxid && (

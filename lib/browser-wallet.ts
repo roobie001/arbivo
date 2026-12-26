@@ -57,7 +57,17 @@ export async function signBuyerWalletProof(
 
   const msgText = buildBuyerWalletProofMessage(orderId, pubkey);
   const encoded = new TextEncoder().encode(msgText);
-  const signed = await provider.signMessage(encoded, "utf8");
+  let signed: { signature: Uint8Array } | Uint8Array;
+  try {
+    signed = await provider.signMessage(encoded, "utf8");
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : "";
+    if (msg.includes("reject") || msg.includes("cancel") || msg.includes("denied")) {
+      throw err;
+    }
+    // Some wallet extensions expect signMessage(encoded) with a single argument
+    signed = await provider.signMessage(encoded);
+  }
   const sigBytes = signed instanceof Uint8Array ? signed : signed?.signature;
 
   if (!(sigBytes instanceof Uint8Array) || sigBytes.length !== 64) {

@@ -99,14 +99,13 @@ export function SolanaCheckoutModal({
   const [pollError, setPollError] = useState<string | null>(null);
   const [checkingNow, setCheckingNow] = useState(false);
   const [verifiedSig, setVerifiedSig] = useState<string | null>(null);
-  const [provenWallet, setProvenWallet] = useState<string | null>(
-    order.buyer_wallet ?? null
-  );
+  const [provenWallet, setProvenWallet] = useState<string | null>(null);
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletError, setWalletError] = useState<string | null>(null);
   const [submittedWalletTx, setSubmittedWalletTx] = useState<string | null>(
     null
   );
+  const effectiveProvenWallet = provenWallet ?? order.buyer_wallet ?? null;
 
   const hasBrowserWallet = useSyncExternalStore(
     () => () => undefined,
@@ -140,6 +139,68 @@ export function SolanaCheckoutModal({
     },
     [onPaymentSubmitted]
   );
+
+  // Fast confirmation loop when buyer pays directly via connected browser wallet
+  useEffect(() => {
+    if (!open || !submittedWalletTx || !isValidSolanaSignature(submittedWalletTx)) {
+      return;
+    }
+    let active = true;
+    let attempts = 0;
+
+    async function verifySentTx() {
+      if (!active || redirectedRef.current || attempts >= 8) return;
+      attempts += 1;
+      try {
+        const resolvedBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(order.id)}/verify-payment`,
+          {
+            method: "POST",
+            credentials: "include",
+            signal: AbortSignal.timeout(15_000),
+            headers: {
+              "Content-Type": "application/json",
+              ...(resolvedBuyerKey
+                ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+                : {}),
+            },
+            body: JSON.stringify({
+              signature: submittedWalletTx,
+              ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
+            }),
+          }
+        );
+        const data = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          verified?: boolean;
+          status?: string;
+          deposit_txid?: string;
+          txid?: string;
+        } | null;
+        if (
+          active &&
+          res.ok &&
+          data?.success &&
+          (data.verified || data.status === "HELD_IN_ESCROW")
+        ) {
+          handleVerifiedSuccess(
+            data.deposit_txid || data.txid || submittedWalletTx!
+          );
+        }
+      } catch {
+        // Fallback polling continues
+      }
+    }
+
+    const firstTimer = window.setTimeout(() => void verifySentTx(), 1500);
+    const interval = window.setInterval(() => void verifySentTx(), 2500);
+    return () => {
+      active = false;
+      window.clearTimeout(firstTimer);
+      window.clearInterval(interval);
+    };
+  }, [buyerKey, handleVerifiedSuccess, open, order.id, submittedWalletTx]);
 
   const solanaPayUri = useMemo(() => {
     try {
@@ -183,6 +244,7 @@ export function SolanaCheckoutModal({
         {
           cache: "no-store",
           credentials: "include",
+          signal: AbortSignal.timeout(15_000),
           headers: {
             "Cache-Control": "no-cache",
             ...(resolvedBuyerKey
@@ -298,6 +360,7 @@ export function SolanaCheckoutModal({
         {
           method: "POST",
           credentials: "include",
+          signal: AbortSignal.timeout(18_000),
           headers: {
             "Content-Type": "application/json",
             ...(resolvedBuyerKey
@@ -349,13 +412,13 @@ export function SolanaCheckoutModal({
     }
 
     const proof = await signBuyerWalletProof(provider, order.id);
-    if (provenWallet && provenWallet !== proof.buyerWallet) {
+    if (effectiveProvenWallet && effectiveProvenWallet !== proof.buyerWallet) {
       throw new Error(
-        `This order is already bound to verified wallet ${shortSolanaAddress(provenWallet)}.`
+        `This order is already bound to verified wallet ${shortSolanaAddress(effectiveProvenWallet)}.`
       );
     }
 
-    if (!provenWallet) {
+    if (!effectiveProvenWallet) {
       const resolvedBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
       const res = await fetch(
         `/api/orders/${encodeURIComponent(order.id)}/buyer-wallet`,
@@ -421,7 +484,10 @@ export function SolanaCheckoutModal({
       const walletAddr = await ensureProvenWallet();
       const buyerPubkey = new PublicKey(walletAddr);
       const vaultPubkey = new PublicKey(order.escrow_vault_address);
-      const connection = new Connection(getSolanaRpcUrl(network), "confirmed");
+      const connection = new Connection(getSolanaRpcUrl(network), {
+        commitment: "confirmed",
+        disableRetryOnRateLimit: true,
+      });
 
       const tx = new Transaction();
       let transferIx;
@@ -668,11 +734,11 @@ export function SolanaCheckoutModal({
                       <div className="mt-3 space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3 text-left">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold text-emerald-300">
-                            {provenWallet
-                              ? `Verified Wallet: ${shortSolanaAddress(provenWallet)}`
+                            {effectiveProvenWallet
+                              ? `Verified Wallet: ${shortSolanaAddress(effectiveProvenWallet)}`
                               : "Browser Wallet Detected (Includes Reference Key)"}
                           </span>
-                          {!provenWallet && (
+                          {!effectiveProvenWallet && (
                             <button
                               type="button"
                               onClick={() => void handleVerifyWalletOnly()}
