@@ -226,3 +226,55 @@ No existing `.env*` files were altered. Review these variables for production de
    - Return to the buyer view `/order/<id>#buyerKey=...`. Verify the 4-digit Handover PIN is displayed.
    - Click **Confirm Delivery & Release**. Confirm `POST /api/orders/<id>/release` succeeds (`200`), moves status to `FUNDS_RELEASED` (`4 / 4 COMPLETED`), verifies the on-chain deposit first, and (if `ARBIVO_VAULT_SECRET_KEY` is set) disburses payout to the seller wallet with a valid `release_txid` Solscan link.
    - *(Safety checks)* Calling `POST /api/orders/<id>/release` again without `buyerKey` returns `403`; calling it again with `buyerKey` returns idempotent `200` (if `release_txid` is set) or `409` error (if `release_txid` is null, never retrying payout).
+
+---
+
+## 6. Stuck Payout Recovery (`payout-recovery` Branch)
+
+> **Protected Files Unchanged:** `lib/solana.ts`, `lib/solana-verifier.ts`, and `lib/solana-payout.ts` were not modified.
+
+### Overview
+- Added `payout_attempts` (with unique partial index `idx_payout_attempts_one_started_per_order` allowing at most one `'started'` attempt per order) and `payout_audit_logs` (recording `who`/`what`/`when`/`result` for every admin action).
+- Updated `POST /api/orders/[id]/release` to record `released_at` and log a `payout_attempts` row (`started` -> `succeeded` / `failed` / `unknown`) whenever a payout starts. Never auto-retries.
+- Added rate-limited, fail-closed admin endpoints under `/api/admin/payouts`:
+  - `GET /api/admin/payouts/stuck` — lists orders in `FUNDS_RELEASED` with `release_txid IS NULL` or any `'started'` attempt older than 10 minutes.
+  - `POST /api/admin/payouts/[id]/check` — inspects Solana RPC for a confirmed outgoing vault payout to the order's seller wallet for the exact total amount after `released_at`.
+  - `POST /api/admin/payouts/[id]/confirm` — records a found tx from `check` as `release_txid` and marks the payout attempt `succeeded`.
+  - `POST /api/admin/payouts/[id]/retry` — allowed **only** if `check` returned `"not found"` within the last 2 minutes and no attempt is `started` or `succeeded`; acquires the unique `'started'` lock and calls `disburseSolanaVaultPayout()`.
+- Added CLI script `scripts/admin-payouts.mjs` and automated tests in `tests/admin-payouts.test.mjs` (`npm test`).
+
+### New SQL Migration
+Run **before** using the updated release or admin recovery endpoints:
+- `supabase/migrations/20261227_01_payout_attempts_and_audit.sql` — adds `escrow_orders.released_at`, creates `payout_attempts` and `payout_audit_logs`, adds `idx_payout_attempts_one_started_per_order`, and revokes `anon`/`authenticated` table privileges.
+
+### New Environment Variable
+- `ADMIN_API_SECRET` — **required (server-only, never `NEXT_PUBLIC_`)**; compared with `timingSafeEqual` against `x-admin-secret` (or `Authorization: Bearer`). Admin routes fail closed with `HTTP 503` if unset and reject missing/invalid secrets with `HTTP 401`.
+  - Optional CLI env vars: `ARBIVO_ADMIN_URL` (defaults to `http://127.0.0.1:3000`) and `ARBIVO_ADMIN_ACTOR` (recorded in `payout_audit_logs.acted_by`).
+
+### Manual Recovery & Test Steps
+1. Apply `supabase/migrations/20261227_01_payout_attempts_and_audit.sql` in the Supabase SQL Editor.
+2. Set `ADMIN_API_SECRET` in `.env.local` (for local testing) and in your hosting environment.
+3. Verify auth fails closed when unset (`503`) or wrong (`401`):
+   ```bash
+   curl -i http://127.0.0.1:3000/api/admin/payouts/stuck
+   ```
+4. Inspect stuck orders via the CLI:
+   ```bash
+   ADMIN_API_SECRET=<your-secret> node scripts/admin-payouts.mjs stuck
+   ```
+5. Check on-chain whether an outgoing payout from the vault already landed for a stuck `<orderId>`:
+   ```bash
+   ADMIN_API_SECRET=<your-secret> node scripts/admin-payouts.mjs check <orderId>
+   ```
+   - If `found: true`, reconcile the order without resending funds:
+     ```bash
+     ADMIN_API_SECRET=<your-secret> node scripts/admin-payouts.mjs confirm <orderId>
+     ```
+   - If `found: false` (and within 2 minutes of `check`, with no `started`/`succeeded` attempt), retry once:
+     ```bash
+     ADMIN_API_SECRET=<your-secret> node scripts/admin-payouts.mjs retry <orderId>
+     ```
+6. Run the automated verification suite:
+   ```bash
+   npm test
+   ```

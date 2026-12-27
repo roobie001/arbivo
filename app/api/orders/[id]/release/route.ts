@@ -18,6 +18,27 @@ import { extractBuyerKey, isValidUuid, safeEqual } from "@/lib/server-auth";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function classifyPayoutErrorStatus(err: unknown): "failed" | "unknown" {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  if (
+    msg.includes("timeout") ||
+    msg.includes("timed out") ||
+    msg.includes("abort") ||
+    msg.includes("confirm") ||
+    msg.includes("blockheight") ||
+    msg.includes("econnreset") ||
+    msg.includes("etimedout") ||
+    msg.includes("fetch failed") ||
+    msg.includes("network") ||
+    msg.includes("503") ||
+    msg.includes("502") ||
+    msg.includes("429")
+  ) {
+    return "unknown";
+  }
+  return "failed";
+}
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -230,9 +251,10 @@ export async function POST(
 
     // Atomically claim the DISPATCHED order BEFORE transferring vault funds so
     // concurrent release requests cannot execute a double payout.
+    const releasedAt = new Date().toISOString();
     const claimedNotes = mergeOrderMetadata(order.delivery_notes, {
       payout_status: explicitReleaseSig ? "SETTLED" : "PROCESSING",
-      ...(explicitReleaseSig ? { settled_at: new Date().toISOString() } : {}),
+      ...(explicitReleaseSig ? { settled_at: releasedAt } : {}),
     });
 
     const { data: claimedOrder, error: claimError } = await admin
@@ -240,6 +262,7 @@ export async function POST(
       .update({
         status: "FUNDS_RELEASED",
         release_txid: explicitReleaseSig,
+        released_at: releasedAt,
         delivery_notes: claimedNotes,
       })
       .eq("id", id)
@@ -273,7 +296,54 @@ export async function POST(
     const totalAmount =
       Number(claimedOrder.amount) + Number(claimedOrder.delivery_fee || 0);
 
+    const { data: latestAttempt } = await admin
+      .from("payout_attempts")
+      .select("attempt_number")
+      .eq("order_id", id)
+      .order("attempt_number", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const nextAttemptNumber = (latestAttempt?.attempt_number ?? 0) + 1;
+
     let payoutTxid: string | null = explicitReleaseSig;
+    let activeAttemptId: string | null = null;
+
+    if (explicitReleaseSig) {
+      await admin.from("payout_attempts").insert({
+        order_id: id,
+        attempt_number: nextAttemptNumber,
+        status: "succeeded",
+        txid: explicitReleaseSig,
+        acted_by: "buyer:release",
+      });
+    } else if (isVaultPayoutConfigured() || (webhookUrl && webhookSecret)) {
+      const { data: startedAttempt, error: attemptInsertError } = await admin
+        .from("payout_attempts")
+        .insert({
+          order_id: id,
+          attempt_number: nextAttemptNumber,
+          status: "started",
+          acted_by: "buyer:release",
+        })
+        .select("id")
+        .single();
+
+      if (attemptInsertError || !startedAttempt) {
+        const isConflict = attemptInsertError?.code === "23505";
+        return NextResponse.json(
+          {
+            success: false,
+            error: isConflict
+              ? "A payout attempt is already in progress for this order."
+              : attemptInsertError?.message ||
+              "Failed to record payout attempt lock.",
+          },
+          { status: isConflict ? 409 : 500 }
+        );
+      }
+      activeAttemptId = startedAttempt.id;
+    }
+
     if (!payoutTxid && isVaultPayoutConfigured()) {
       try {
         const result = await disburseSolanaVaultPayout({
@@ -288,7 +358,18 @@ export async function POST(
           err instanceof Error
             ? err.message
             : "Automated Solana vault payout failed.";
+        const attemptStatus = classifyPayoutErrorStatus(err);
         console.error("[orders/release] vault disbursement failed:", err);
+        if (activeAttemptId) {
+          await admin
+            .from("payout_attempts")
+            .update({
+              status: attemptStatus,
+              error_message: reason,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", activeAttemptId);
+        }
         await admin
           .from("escrow_orders")
           .update({
@@ -318,24 +399,77 @@ export async function POST(
       const signatureHex = createHmac("sha256", webhookSecret)
         .update(payloadJson, "utf8")
         .digest("hex");
-      const payoutRes = await fetch(webhookUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-arbivo-webhook-signature": signatureHex,
-        },
-        body: payloadJson,
-        signal: AbortSignal.timeout(8000),
-      });
-      const payoutJson = (await payoutRes.json().catch(() => null)) as {
-        signature?: string;
-        txid?: string;
-        error?: string;
-      } | null;
-      if (!payoutRes.ok) {
+      try {
+        const payoutRes = await fetch(webhookUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-arbivo-webhook-signature": signatureHex,
+          },
+          body: payloadJson,
+          signal: AbortSignal.timeout(8000),
+        });
+        const payoutJson = (await payoutRes.json().catch(() => null)) as {
+          signature?: string;
+          txid?: string;
+          error?: string;
+        } | null;
+        if (!payoutRes.ok) {
+          const reason =
+            payoutJson?.error ||
+            `Settlement webhook rejected payout with status ${payoutRes.status}.`;
+          if (activeAttemptId) {
+            await admin
+              .from("payout_attempts")
+              .update({
+                status: payoutRes.status >= 500 ? "unknown" : "failed",
+                error_message: reason,
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", activeAttemptId);
+          }
+          await admin
+            .from("escrow_orders")
+            .update({
+              delivery_notes: mergeOrderMetadata(claimedOrder.delivery_notes, {
+                payout_status: "FAILED",
+                payout_error: reason,
+              }),
+            })
+            .eq("id", id);
+          return NextResponse.json(
+            {
+              success: false,
+              error: reason,
+            },
+            { status: 502 }
+          );
+        }
+        payoutTxid = payoutJson?.signature ?? payoutJson?.txid ?? null;
+        if (!payoutTxid && activeAttemptId) {
+          await admin
+            .from("payout_attempts")
+            .update({
+              status: "unknown",
+              error_message:
+                "Settlement webhook succeeded without returning a payout signature.",
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", activeAttemptId);
+        }
+      } catch (err) {
         const reason =
-          payoutJson?.error ||
-          `Settlement webhook rejected payout with status ${payoutRes.status}.`;
+          err instanceof Error ? err.message : "Settlement webhook timed out.";
+        if (activeAttemptId) {
+          await admin
+            .from("payout_attempts")
+            .update({
+              status: "unknown",
+              error_message: reason,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", activeAttemptId);
+        }
         await admin
           .from("escrow_orders")
           .update({
@@ -345,15 +479,8 @@ export async function POST(
             }),
           })
           .eq("id", id);
-        return NextResponse.json(
-          {
-            success: false,
-            error: reason,
-          },
-          { status: 502 }
-        );
+        return NextResponse.json({ success: false, error: reason }, { status: 502 });
       }
-      payoutTxid = payoutJson?.signature ?? payoutJson?.txid ?? null;
     }
 
     const settlementStatus: PayoutStatus = payoutTxid
@@ -380,6 +507,17 @@ export async function POST(
           "[orders/release] failed to persist payout signature:",
           sigUpdateError
         );
+        if (activeAttemptId) {
+          await admin
+            .from("payout_attempts")
+            .update({
+              status: "unknown",
+              txid: payoutTxid,
+              error_message: sigUpdateError.message,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", activeAttemptId);
+        }
         return NextResponse.json(
           {
             success: false,
@@ -388,6 +526,17 @@ export async function POST(
           },
           { status: 500 }
         );
+      }
+
+      if (activeAttemptId) {
+        await admin
+          .from("payout_attempts")
+          .update({
+            status: "succeeded",
+            txid: payoutTxid,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", activeAttemptId);
       }
     }
 
