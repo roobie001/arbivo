@@ -336,7 +336,7 @@ export async function POST(
             error: isConflict
               ? "A payout attempt is already in progress for this order."
               : attemptInsertError?.message ||
-                "Failed to record payout attempt lock.",
+              "Failed to record payout attempt lock.",
           },
           { status: isConflict ? 409 : 500 }
         );
