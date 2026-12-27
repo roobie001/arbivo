@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   Check,
   ExternalLink,
   EyeOff,
+  Loader2,
   Shield,
   ShieldAlert,
   ShieldCheck,
@@ -15,14 +16,20 @@ import {
   Truck,
   Wallet,
 } from "lucide-react";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import {
   explorerTxUrl,
   getSolanaNetworkLabel,
   isValidSolanaSignature,
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
+  shortSolanaAddress,
 } from "@/lib/solana";
+import {
+  getBrowserSolanaProvider,
+  signBuyerWalletProof,
+  subscribeBrowserSolanaProvider,
+} from "@/lib/browser-wallet";
 import {
   formatTokenAmount,
   formatTokenEquivalents,
@@ -31,7 +38,12 @@ import {
 } from "@/lib/format";
 import { DEFAULT_DIAL_CODE, toE164 } from "@/lib/phone";
 import { VAULT_NAME } from "@/lib/constants";
-import { saveBuyerProfile, saveRecentDeal } from "@/lib/storage";
+import {
+  getOrderBuyerKey,
+  saveBuyerProfile,
+  saveOrderBuyerKey,
+  saveRecentDeal,
+} from "@/lib/storage";
 import {
   cardClass,
   inputClass,
@@ -64,12 +76,26 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const [error, setError] = useState<string | null>(null);
   const [txid, setTxid] = useState<string | null>(
     initialOrder.deposit_txid ||
-      initialOrder.fund_txid ||
-      (initialOrder.status !== "PENDING_PAYMENT" ? "confirmed" : null)
+    initialOrder.fund_txid ||
+    (initialOrder.status !== "PENDING_PAYMENT" ? "confirmed" : null)
   );
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [toastVerified, setToastVerified] = useState(false);
   const [prices, setPrices] = useState<TokenPrices | null>(null);
+  const [buyerKey, setBuyerKey] = useState<string | null>(() =>
+    getOrderBuyerKey(initialOrder.id)
+  );
+  const [walletProof, setWalletProof] = useState<{
+    buyerWallet: string;
+    signatureBase64: string;
+  } | null>(null);
+  const [verifyingWallet, setVerifyingWallet] = useState(false);
+
+  const hasBrowserWallet = useSyncExternalStore(
+    subscribeBrowserSolanaProvider,
+    () => Boolean(getBrowserSolanaProvider()),
+    () => false
+  );
 
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
@@ -80,34 +106,8 @@ export function PayClient({ initialOrder }: PayClientProps) {
   }, []);
 
   useEffect(() => {
+    if (checkoutOpen) return;
     let active = true;
-
-    const channel = supabase
-      .channel(`escrow_orders:pay:${order.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "escrow_orders",
-          filter: `id=eq.${order.id}`,
-        },
-        (payload) => {
-          if (!active) return;
-          const updated = payload.new as EscrowOrder;
-          setOrder(updated);
-          if (
-            updated.status === "HELD_IN_ESCROW" ||
-            updated.status === "DISPATCHED" ||
-            updated.status === "FUNDS_RELEASED"
-          ) {
-            setTxid(updated.deposit_txid || updated.fund_txid || "confirmed");
-            setCheckoutOpen(false);
-            setToastVerified(true);
-          }
-        }
-      )
-      .subscribe();
 
     const interval = window.setInterval(async () => {
       try {
@@ -115,7 +115,11 @@ export function PayClient({ initialOrder }: PayClientProps) {
           `/api/orders/${encodeURIComponent(order.id)}/status?ts=${Date.now()}`,
           {
             cache: "no-store",
-            headers: { "Cache-Control": "no-cache" },
+            credentials: "include",
+            headers: {
+              "Cache-Control": "no-cache",
+              ...(buyerKey ? { "x-arbivo-buyer-key": buyerKey } : {}),
+            },
           }
         );
         if (!res.ok) return;
@@ -142,16 +146,37 @@ export function PayClient({ initialOrder }: PayClientProps) {
           }
         }
       } catch {
-        // Realtime handles main updates
+        // Retry on next interval
       }
     }, 4000);
 
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
       window.clearInterval(interval);
     };
-  }, [order.id]);
+  }, [buyerKey, checkoutOpen, order.id]);
+
+  async function handleConnectAndProveWallet() {
+    setError(null);
+    const provider = getBrowserSolanaProvider();
+    if (!provider) {
+      setError("No browser Solana wallet detected. Use Manual Transfer after submitting.");
+      return;
+    }
+    setVerifyingWallet(true);
+    try {
+      const proof = await signBuyerWalletProof(provider, order.id);
+      setWalletProof(proof);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Wallet signature verification was cancelled."
+      );
+    } finally {
+      setVerifyingWallet(false);
+    }
+  }
 
   async function handlePay(event: FormEvent) {
     event.preventDefault();
@@ -181,28 +206,78 @@ export function PayClient({ initialOrder }: PayClientProps) {
 
     setSubmitting(true);
     try {
+      const existingBuyerKey = buyerKey ?? getOrderBuyerKey(order.id);
       const res = await fetch(
         `/api/orders/${encodeURIComponent(order.id)}/buyer`,
         {
           method: "PATCH",
-          headers: { "content-type": "application/json" },
+          credentials: "include",
+          headers: {
+            "content-type": "application/json",
+            ...(existingBuyerKey
+              ? { "x-arbivo-buyer-key": existingBuyerKey }
+              : {}),
+          },
           body: JSON.stringify({
             buyer_name: buyerName.trim(),
             buyer_phone: phone,
             buyer_address: trimmedAddress || null,
             delivery_note: trimmedLandmark || null,
+            ...(existingBuyerKey ? { buyerKey: existingBuyerKey } : {}),
           }),
         }
       );
 
       const data = (await res.json().catch(() => null)) as {
         success?: boolean;
+        buyerKey?: string;
         error?: string;
       } | null;
 
       if (!res.ok || !data?.success) {
         setError(data?.error || "Failed to save buyer details.");
         return;
+      }
+
+      const activeKey = data.buyerKey || existingBuyerKey || undefined;
+      if (activeKey) {
+        setBuyerKey(activeKey);
+        saveOrderBuyerKey(order.id, activeKey);
+      }
+
+      if (walletProof && !order.buyer_wallet && activeKey) {
+        const walletRes = await fetch(
+          `/api/orders/${encodeURIComponent(order.id)}/buyer-wallet`,
+          {
+            method: "POST",
+            credentials: "include",
+            headers: {
+              "content-type": "application/json",
+              "x-arbivo-buyer-key": activeKey,
+            },
+            body: JSON.stringify({
+              buyer_wallet: walletProof.buyerWallet,
+              signature: walletProof.signatureBase64,
+              buyerKey: activeKey,
+            }),
+          }
+        );
+        const walletJson = (await walletRes.json().catch(() => null)) as {
+          success?: boolean;
+          buyer_wallet?: string;
+          error?: string;
+        } | null;
+        if (walletRes.ok && walletJson?.buyer_wallet) {
+          setOrder((prev) => ({
+            ...prev,
+            buyer_wallet: walletJson.buyer_wallet,
+          }));
+        } else if (!walletRes.ok) {
+          setError(
+            walletJson?.error || "Could not verify wallet ownership on order."
+          );
+          return;
+        }
       }
 
       saveRecentDeal({
@@ -215,6 +290,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
         role: "buyer",
         status: order.status,
         created_at: order.created_at,
+        ...(activeKey ? { buyerKey: activeKey } : {}),
         vendor_address: order.seller_wallet_address || order.vendor_address,
       });
 
@@ -226,6 +302,13 @@ export function PayClient({ initialOrder }: PayClientProps) {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function getTrackerPath(): string {
+    const activeKey = buyerKey ?? getOrderBuyerKey(order.id);
+    return activeKey
+      ? `/order/${order.id}#buyerKey=${encodeURIComponent(activeKey)}`
+      : `/order/${order.id}`;
   }
 
   function recordFunding(signature: string) {
@@ -241,7 +324,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
       paid_at: new Date().toISOString(),
       funded_at: new Date().toISOString(),
     }));
-    router.push(`/order/${order.id}`);
+    router.push(getTrackerPath());
   }
 
   const total = Number(order.amount) + Number(order.delivery_fee);
@@ -253,7 +336,11 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const hasSolscanSig = Boolean(
     displayedTxid && isValidSolanaSignature(displayedTxid)
   );
-  const isPaid = order.status !== "PENDING_PAYMENT";
+  const isDisputed = order.status === "DISPUTED";
+  const isPaid =
+    order.status === "HELD_IN_ESCROW" ||
+    order.status === "DISPATCHED" ||
+    order.status === "FUNDS_RELEASED";
 
   const buyerHeaderSlot = (
     <div className="flex shrink-0 items-center gap-2">
@@ -263,11 +350,10 @@ export function PayClient({ initialOrder }: PayClientProps) {
         <span className="sm:hidden">Protected</span>
       </span>
       <span
-        className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
-          network === "devnet"
-            ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-            : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
-        }`}
+        className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${network === "devnet"
+          ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+          : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+          }`}
       >
         {networkLabel}
       </span>
@@ -365,8 +451,28 @@ export function PayClient({ initialOrder }: PayClientProps) {
         </div>
       </div>
 
-      {/* Payment Confirmed State */}
-      {displayedTxid || isPaid ? (
+      {/* Disputed Order State */}
+      {isDisputed ? (
+        <div className={`${cardClass} border-rose-500/35 bg-rose-500/10 p-7 text-center`}>
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/20 text-rose-400">
+            <ShieldAlert className="h-7 w-7" />
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+            Escrow Order Disputed &amp; Frozen
+          </h2>
+          <p className="mt-2 text-sm text-zinc-300 leading-relaxed max-w-sm mx-auto">
+            This order is currently frozen under dispute review and cannot accept new checkout deposits.
+          </p>
+          <div className="mt-6">
+            <Link
+              href={getTrackerPath()}
+              className={`${secondaryButtonClass} w-full sm:w-auto px-6`}
+            >
+              View Order &amp; Dispute Status <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+      ) : displayedTxid || isPaid ? (
         <div className={`${cardClass} p-7 text-center`}>
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#10B981] text-[#04130D] shadow-lg shadow-emerald-500/20">
             <Check className="h-7 w-7 stroke-[2.5]" />
@@ -381,7 +487,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
 
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
             <Link
-              href={`/order/${order.id}`}
+              href={getTrackerPath()}
               className={`${primaryButtonClass} flex-1`}
             >
               View Order &amp; Track <ArrowRight className="h-4 w-4" />
@@ -472,6 +578,46 @@ export function PayClient({ initialOrder }: PayClientProps) {
             />
           </div>
 
+          {hasBrowserWallet && (
+            <div className="rounded-xl border border-white/[0.08] bg-[#161A22] p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="font-semibold text-white">
+                    Verify Solana Wallet{" "}
+                    <span className="font-normal text-zinc-400">
+                      (Optional — Enables Auto-Detection)
+                    </span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    {walletProof || order.buyer_wallet
+                      ? `Proven wallet: ${shortSolanaAddress(walletProof?.buyerWallet || order.buyer_wallet || "")}`
+                      : "Sign a free message with Phantom or Solflare to link your sending wallet."}
+                  </p>
+                </div>
+                {walletProof || order.buyer_wallet ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300">
+                    <Check className="h-3 w-3" />
+                    Verified
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleConnectAndProveWallet()}
+                    disabled={verifyingWallet}
+                    className={`${secondaryButtonClass} shrink-0 px-3 py-1.5 text-xs`}
+                  >
+                    {verifyingWallet ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    Connect &amp; Sign
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <label className="flex items-center gap-2.5 text-xs text-zinc-400 cursor-pointer pt-1">
             <input
               type="checkbox"
@@ -546,7 +692,7 @@ export function PayClient({ initialOrder }: PayClientProps) {
 
       <div className="mt-6 text-center">
         <Link
-          href={`/order/${order.id}`}
+          href={getTrackerPath()}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-white"
         >
           View public order status tracker <ArrowRight className="h-3.5 w-3.5" />
@@ -558,6 +704,10 @@ export function PayClient({ initialOrder }: PayClientProps) {
           open={checkoutOpen}
           order={order}
           amount={total}
+          buyerKey={buyerKey}
+          onBuyerWalletVerified={(wallet) =>
+            setOrder((prev) => ({ ...prev, buyer_wallet: wallet }))
+          }
           onClose={() => setCheckoutOpen(false)}
           onPaymentSubmitted={(sig) => recordFunding(sig)}
         />

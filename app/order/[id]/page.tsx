@@ -25,7 +25,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { supabase, type EscrowOrder } from "@/lib/supabase";
+import type { EscrowOrder } from "@/lib/supabase";
 import {
   explorerTxUrl,
   getHandoverPin,
@@ -41,7 +41,12 @@ import {
   getTokenPrices,
   type TokenPrices,
 } from "@/lib/format";
-import { parseOrderMetadata, updateDealStatus } from "@/lib/storage";
+import {
+  getOrderBuyerKey,
+  parseOrderMetadata,
+  saveOrderBuyerKey,
+  updateDealStatus,
+} from "@/lib/storage";
 import {
   cardClass,
   inputClass,
@@ -70,11 +75,18 @@ function OrderContent({ id }: { id: string }) {
   const [notFound, setNotFound] = useState(false);
   const [sellerAuthorized, setSellerAuthorized] = useState(false);
   const [activeSellerKey, setActiveSellerKey] = useState<string | null>(null);
+  const [activeBuyerKey, setActiveBuyerKey] = useState<string | null>(() =>
+    getOrderBuyerKey(id)
+  );
+  const [authenticatedRole, setAuthenticatedRole] = useState<
+    "buyer" | "seller" | null
+  >(null);
   const [sellerDashOpen, setSellerDashOpen] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
+  const [copiedBuyerLink, setCopiedBuyerLink] = useState(false);
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
 
@@ -99,21 +111,107 @@ function OrderContent({ id }: { id: string }) {
     void getTokenPrices().then(setPrices);
   }, []);
 
-  // Hydrate order and verify seller credentials strictly from URL ?key=
+  // Hydrate order and verify seller credentials strictly from URL #key= or ?key=
   useEffect(() => {
     let active = true;
 
-    async function fetchOrder() {
+    async function fetchOrderAndAuth() {
+      const hashParams =
+        typeof window !== "undefined" && window.location.hash.length > 1
+          ? new URLSearchParams(window.location.hash.slice(1))
+          : null;
+      const hashSellerKey = hashParams?.get("key")?.trim() || null;
+      const hashBuyerKey = hashParams?.get("buyerKey")?.trim() || null;
+      const queryBuyerKey = searchParams.get("buyerKey")?.trim() || null;
+
+      const resolvedBuyerKey =
+        hashBuyerKey || queryBuyerKey || getOrderBuyerKey(id);
+      if (resolvedBuyerKey) {
+        saveOrderBuyerKey(id, resolvedBuyerKey);
+        if (active) setActiveBuyerKey(resolvedBuyerKey);
+      }
+
+      const keyToTest = hashSellerKey || urlKey?.trim() || null;
+      if (typeof window !== "undefined") {
+        if (urlKey && !hashSellerKey) {
+          window.history.replaceState(
+            {},
+            "",
+            `${window.location.pathname}#key=${encodeURIComponent(urlKey.trim())}`
+          );
+        } else if (queryBuyerKey && !hashBuyerKey) {
+          window.history.replaceState(
+            {},
+            "",
+            `${window.location.pathname}#buyerKey=${encodeURIComponent(queryBuyerKey)}`
+          );
+        }
+      }
+
+      let verifiedSellerKey: string | null = null;
+      if (keyToTest) {
+        try {
+          const res = await fetch(
+            `/api/orders/${encodeURIComponent(id)}/verify-seller`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-arbivo-seller-key": keyToTest,
+              },
+              body: JSON.stringify({ key: keyToTest }),
+            }
+          );
+          const data = (await res.json()) as { isSeller?: boolean };
+          if (active) {
+            if (data.isSeller) {
+              verifiedSellerKey = keyToTest;
+              setSellerAuthorized(true);
+              setActiveSellerKey(keyToTest);
+            } else {
+              setSellerAuthorized(false);
+              setActiveSellerKey(null);
+            }
+          }
+        } catch {
+          if (active) {
+            setSellerAuthorized(false);
+            setActiveSellerKey(null);
+          }
+        }
+      } else if (active) {
+        setSellerAuthorized(false);
+        setActiveSellerKey(null);
+      }
+
       try {
-        const { data, error: fetchError } = await supabase
-          .from("escrow_orders")
-          .select("*")
-          .eq("id", id)
-          .maybeSingle();
+        const res = await fetch(
+          `/api/orders/${encodeURIComponent(id)}/status?ts=${Date.now()}`,
+          {
+            cache: "no-store",
+            credentials: "include",
+            headers: {
+              "cache-control": "no-cache",
+              ...(verifiedSellerKey
+                ? { "x-arbivo-seller-key": verifiedSellerKey }
+                : {}),
+              ...(resolvedBuyerKey
+                ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+                : {}),
+            },
+          }
+        );
+        const data = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          authenticated?: boolean;
+          role?: "buyer" | "seller";
+          order?: EscrowOrder;
+        } | null;
 
         if (!active) return;
-        if (data && !fetchError) {
-          setOrder(data);
+        if (res.ok && data?.success && data.order) {
+          setOrder(data.order);
+          setAuthenticatedRole(data.authenticated ? (data.role ?? null) : null);
         } else {
           setNotFound(true);
         }
@@ -123,110 +221,72 @@ function OrderContent({ id }: { id: string }) {
         if (active) setLoading(false);
       }
     }
-    void fetchOrder();
 
-    // CRITICAL AUTH INVARIANT:
-    // NEVER infer isSeller = true from localStorage.
-    // isSeller is true ONLY when URL ?key= matches escrow_order_secrets on the server.
-    async function checkSellerAuth() {
-      const keyToTest = urlKey?.trim();
-      if (!keyToTest) {
-        if (active) {
-          setSellerAuthorized(false);
-          setActiveSellerKey(null);
-        }
-        return;
-      }
-
-      try {
-        const res = await fetch(
-          `/api/orders/${encodeURIComponent(id)}/verify-seller?key=${encodeURIComponent(keyToTest)}`
-        );
-        const data = (await res.json()) as { isSeller?: boolean };
-        if (active) {
-          if (data.isSeller) {
-            setSellerAuthorized(true);
-            setActiveSellerKey(keyToTest);
-          } else {
-            setSellerAuthorized(false);
-            setActiveSellerKey(null);
-          }
-        }
-      } catch {
-        if (active) {
-          setSellerAuthorized(false);
-          setActiveSellerKey(null);
-        }
-      }
-    }
-
-    void checkSellerAuth();
-
-    const channel = supabase
-      .channel(`escrow_orders:${id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "escrow_orders",
-          filter: `id=eq.${id}`,
-        },
-        (payload) => {
-          if (!active) return;
-          const updated = payload.new as EscrowOrder;
-          setOrder(updated);
-          updateDealStatus(
-            id,
-            updated.status,
-            updated.release_txid ?? undefined
-          );
-        }
-      )
-      .subscribe();
-
+    void fetchOrderAndAuth();
     return () => {
       active = false;
-      void supabase.removeChannel(channel);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, urlKey]);
 
-  // Status polling fallback
+  // Status polling via server API
   useEffect(() => {
     let active = true;
     async function refreshStatus() {
       try {
+        const buyerSecret = activeBuyerKey || getOrderBuyerKey(id);
         const response = await fetch(
           `/api/orders/${encodeURIComponent(id)}/status?ts=${Date.now()}`,
           {
             cache: "no-store",
-            headers: { "cache-control": "no-cache" },
+            credentials: "include",
+            headers: {
+              "cache-control": "no-cache",
+              ...(activeSellerKey
+                ? { "x-arbivo-seller-key": activeSellerKey }
+                : {}),
+              ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
+            },
           }
         );
         if (!response.ok) return;
         const data = (await response.json()) as {
+          authenticated?: boolean;
+          role?: "buyer" | "seller";
+          order?: EscrowOrder;
           status?: EscrowOrder["status"];
           deposit_txid?: string | null;
           fund_txid?: string | null;
           release_txid?: string | null;
           delivery_notes?: string | null;
         };
-        if (active && data.status) {
-          setOrder((current) =>
-            current
-              ? {
+        if (active) {
+          setAuthenticatedRole(data.authenticated ? (data.role ?? null) : null);
+          if (data.order) {
+            setOrder(data.order);
+            updateDealStatus(
+              id,
+              data.order.status,
+              data.order.release_txid ?? undefined
+            );
+          } else if (data.status) {
+            setOrder((current) =>
+              current
+                ? {
                   ...current,
                   status: data.status!,
                   deposit_txid: data.deposit_txid ?? current.deposit_txid,
                   fund_txid: data.fund_txid ?? current.fund_txid,
                   release_txid: data.release_txid ?? current.release_txid,
-                  delivery_notes: data.delivery_notes ?? current.delivery_notes,
+                  delivery_notes:
+                    data.delivery_notes ?? current.delivery_notes,
                 }
-              : current
-          );
+                : current
+            );
+          }
         }
       } catch {
-        // Realtime handles main sync
+        // Retry on next interval
       }
     }
 
@@ -235,13 +295,22 @@ function OrderContent({ id }: { id: string }) {
       active = false;
       window.clearInterval(interval);
     };
-  }, [id]);
+  }, [activeBuyerKey, activeSellerKey, id]);
 
   async function copyTrackingLink() {
     const url = `${window.location.origin}/order/${id}`;
     await navigator.clipboard.writeText(url);
     setCopiedTracking(true);
     setTimeout(() => setCopiedTracking(false), 2000);
+  }
+
+  async function copyPrivateBuyerLink() {
+    const key = activeBuyerKey || getOrderBuyerKey(id);
+    if (!key) return;
+    const url = `${window.location.origin}/order/${id}#buyerKey=${encodeURIComponent(key)}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedBuyerLink(true);
+    setTimeout(() => setCopiedBuyerLink(false), 2500);
   }
 
   async function copyBuyerAddressText(text: string) {
@@ -295,6 +364,7 @@ function OrderContent({ id }: { id: string }) {
 
       const data = (await response.json()) as {
         success?: boolean;
+        delivery_notes?: string;
         error?: string;
       };
       if (!response.ok || !data.success) {
@@ -302,7 +372,15 @@ function OrderContent({ id }: { id: string }) {
       }
 
       setDispatchModalOpen(false);
-      setOrder((prev) => (prev ? { ...prev, status: "DISPATCHED" } : prev));
+      setOrder((prev) =>
+        prev
+          ? {
+            ...prev,
+            status: "DISPATCHED",
+            delivery_notes: data.delivery_notes ?? prev.delivery_notes,
+          }
+          : prev
+      );
     } catch (err) {
       setDispatchError(
         err instanceof Error ? err.message : "Failed to dispatch order."
@@ -316,8 +394,15 @@ function OrderContent({ id }: { id: string }) {
     setBusy(true);
     setError(null);
     try {
+      const buyerSecret = activeBuyerKey || getOrderBuyerKey(id);
       const response = await fetch(`/api/orders/${id}/release`, {
         method: "POST",
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
+        },
+        body: JSON.stringify(buyerSecret ? { buyerKey: buyerSecret } : {}),
       });
       const data = (await response.json()) as {
         success?: boolean;
@@ -340,22 +425,22 @@ function OrderContent({ id }: { id: string }) {
       setOrder((current) =>
         current
           ? {
-              ...current,
-              status: "FUNDS_RELEASED",
-              release_txid: resolvedSig ?? current.release_txid,
-              delivery_notes:
-                data.settlementStatus || resolvedSig
-                  ? JSON.stringify({
-                      ...parseOrderMetadata(current.delivery_notes).metadata,
-                      payout_status:
-                        data.settlementStatus ??
-                        (resolvedSig ? "SETTLED" : "PROCESSING"),
-                      ...(resolvedSig
-                        ? { settled_at: new Date().toISOString() }
-                        : {}),
-                    })
-                  : current.delivery_notes,
-            }
+            ...current,
+            status: "FUNDS_RELEASED",
+            release_txid: resolvedSig ?? current.release_txid,
+            delivery_notes:
+              data.settlementStatus || resolvedSig
+                ? JSON.stringify({
+                  ...parseOrderMetadata(current.delivery_notes).metadata,
+                  payout_status:
+                    data.settlementStatus ??
+                    (resolvedSig ? "SETTLED" : "PROCESSING"),
+                  ...(resolvedSig
+                    ? { settled_at: new Date().toISOString() }
+                    : {}),
+                })
+                : current.delivery_notes,
+          }
           : current
       );
     } catch (reason) {
@@ -378,10 +463,19 @@ function OrderContent({ id }: { id: string }) {
     }
     setBusy(true);
     try {
+      const buyerSecret = activeBuyerKey || getOrderBuyerKey(id);
       const response = await fetch(`/api/orders/${id}/verify-payment`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ signature: sig }),
+        credentials: "include",
+        signal: AbortSignal.timeout(18_000),
+        headers: {
+          "content-type": "application/json",
+          ...(buyerSecret ? { "x-arbivo-buyer-key": buyerSecret } : {}),
+        },
+        body: JSON.stringify({
+          signature: sig,
+          ...(buyerSecret ? { buyerKey: buyerSecret } : {}),
+        }),
       });
       const data = (await response.json()) as {
         success?: boolean;
@@ -398,11 +492,11 @@ function OrderContent({ id }: { id: string }) {
       setOrder((current) =>
         current
           ? {
-              ...current,
-              status: "HELD_IN_ESCROW",
-              deposit_txid: recordedSig,
-              fund_txid: recordedSig,
-            }
+            ...current,
+            status: "HELD_IN_ESCROW",
+            deposit_txid: recordedSig,
+            fund_txid: recordedSig,
+          }
           : current
       );
       setManualSignature("");
@@ -482,7 +576,10 @@ function OrderContent({ id }: { id: string }) {
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
   const networkLabel = getSolanaNetworkLabel(network);
-  const total = Number(order.amount) + Number(order.delivery_fee);
+  const hasAmount = order.amount !== undefined && order.amount !== null;
+  const total = hasAmount
+    ? Number(order.amount) + Number(order.delivery_fee || 0)
+    : 0;
   const stageIndex = Math.max(
     0,
     stages.findIndex(([status]) => status === order.status)
@@ -493,12 +590,13 @@ function OrderContent({ id }: { id: string }) {
   const isHeld = order.status === "HELD_IN_ESCROW";
   const isPending = order.status === "PENDING_PAYMENT";
 
-  // Strict role isolation: Seller Mode ONLY if verified via ?key=
+  // Strict role isolation: Seller Mode ONLY if verified via ?key= / #key=
   const isSeller = Boolean(sellerAuthorized && activeSellerKey);
   const isBuyer = !isSeller;
+  const isAuthenticatedBuyer = isBuyer && authenticatedRole === "buyer";
 
-  // Deterministic 4-Digit Handover PIN (ONLY computed/rendered in Buyer Mode)
-  const handoverPin = isBuyer ? getHandoverPin(order.id) : "";
+  // Deterministic 4-Digit Handover PIN (ONLY computed/rendered for authenticated Buyer Mode)
+  const handoverPin = isAuthenticatedBuyer ? getHandoverPin(order.id) : "";
   const pinDigits = handoverPin ? handoverPin.split("") : [];
 
   const depositTxid = order.deposit_txid || order.fund_txid;
@@ -512,8 +610,8 @@ function OrderContent({ id }: { id: string }) {
       : metadata.doorstep_address.trim()
     : order.buyer_address &&
       order.buyer_address.trim() !== "Doorstep Address not specified"
-    ? order.buyer_address.trim()
-    : null;
+      ? order.buyer_address.trim()
+      : null;
 
   const buyerCleanPhone = (order.buyer_phone || "").replace(/\D/g, "");
   const sellerWallet = order.seller_wallet_address || order.vendor_address;
@@ -529,11 +627,10 @@ function OrderContent({ id }: { id: string }) {
             <span>Escrow</span>
           </span>
           <span
-            className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
-              network === "devnet"
-                ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
-            }`}
+            className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${network === "devnet"
+              ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+              : "border border-emerald-500/30 bg-emerald-500/12 text-emerald-400"
+              }`}
           >
             {networkLabel}
           </span>
@@ -622,11 +719,7 @@ function OrderContent({ id }: { id: string }) {
               Seller Ledger
             </button>
             <Link
-              href={
-                activeSellerKey
-                  ? `/dashboard?key=${encodeURIComponent(activeSellerKey)}`
-                  : "/dashboard"
-              }
+              href="/dashboard"
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#161A22] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-white/20 hover:text-white transition"
             >
               <LayoutDashboard className="h-3.5 w-3.5 text-emerald-400" />
@@ -642,10 +735,18 @@ function OrderContent({ id }: { id: string }) {
           {order.item_title}
         </h1>
         <div className="mt-2 flex flex-wrap items-center justify-center gap-2 text-sm text-zinc-400">
-          <strong className="font-mono text-2xl font-bold tabular-nums text-emerald-400">
-            {formatTokenAmount(total, tokenSymbol)}
-          </strong>
-          <span>·</span>
+          {hasAmount ? (
+            <>
+              <strong className="font-mono text-2xl font-bold tabular-nums text-emerald-400">
+                {formatTokenAmount(total, tokenSymbol)}
+              </strong>
+              <span>·</span>
+            </>
+          ) : (
+            <span className="rounded-full border border-white/[0.1] bg-[#161A22] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-300">
+              Private Escrow Status
+            </span>
+          )}
           <span>
             Sold by{" "}
             <strong className="text-zinc-200 font-semibold">
@@ -653,9 +754,11 @@ function OrderContent({ id }: { id: string }) {
             </strong>
           </span>
         </div>
-        <p className="font-mono text-xs font-medium text-zinc-400 mt-1 tabular-nums">
-          {formatTokenEquivalents(total, tokenSymbol, prices).summary}
-        </p>
+        {hasAmount && (
+          <p className="font-mono text-xs font-medium text-zinc-400 mt-1 tabular-nums">
+            {formatTokenEquivalents(total, tokenSymbol, prices).summary}
+          </p>
+        )}
       </div>
 
       {/* Disputed Alert Banner */}
@@ -712,8 +815,8 @@ function OrderContent({ id }: { id: string }) {
             {isDisputed
               ? "DISPUTED"
               : released
-              ? "4 / 4 COMPLETED"
-              : `${stageIndex + 1} / 4 STAGES`}
+                ? "4 / 4 COMPLETED"
+                : `${stageIndex + 1} / 4 STAGES`}
           </span>
         </div>
         <ol className="relative space-y-4">
@@ -728,11 +831,10 @@ function OrderContent({ id }: { id: string }) {
               <li key={status} className="relative flex items-center gap-3.5">
                 {index < stages.length - 1 && (
                   <span
-                    className={`absolute left-[18px] top-9 h-4 w-0.5 -translate-x-1/2 transition-colors ${
-                      isCompleted && !isDisputed
-                        ? "bg-emerald-500/45"
-                        : "bg-white/[0.08]"
-                    }`}
+                    className={`absolute left-[18px] top-9 h-4 w-0.5 -translate-x-1/2 transition-colors ${isCompleted && !isDisputed
+                      ? "bg-emerald-500/45"
+                      : "bg-white/[0.08]"
+                      }`}
                     aria-hidden="true"
                   />
                 )}
@@ -753,13 +855,12 @@ function OrderContent({ id }: { id: string }) {
 
                 <div className="flex flex-col">
                   <span
-                    className={`text-sm ${
-                      isActive
-                        ? "font-bold text-white"
-                        : isCompleted
+                    className={`text-sm ${isActive
+                      ? "font-bold text-white"
+                      : isCompleted
                         ? "font-semibold text-zinc-200"
                         : "text-zinc-500"
-                    }`}
+                      }`}
                   >
                     {label}
                   </span>
@@ -808,11 +909,10 @@ function OrderContent({ id }: { id: string }) {
                 </h3>
               </div>
               <span
-                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                  isPending
-                    ? "border border-white/[0.1] bg-[#161A22] text-zinc-300"
-                    : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                }`}
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${isPending
+                  ? "border border-white/[0.1] bg-[#161A22] text-zinc-300"
+                  : "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  }`}
               >
                 {isPending ? "Protected / Masked" : "Unlocked"}
               </span>
@@ -983,24 +1083,24 @@ function OrderContent({ id }: { id: string }) {
           {released && (
             <SellerSettlementCard
               order={order}
+              sellerKey={activeSellerKey}
               onSettlementUpdated={(newStat, releaseTxid) => {
                 setOrder((prev) =>
                   prev
                     ? {
-                        ...prev,
-                        release_txid: releaseTxid ?? prev.release_txid,
-                        delivery_notes: JSON.stringify({
-                          ...parseOrderMetadata(prev.delivery_notes).metadata,
-                          payout_status: newStat,
-                          ...(newStat === "SETTLED"
-                            ? { settled_at: new Date().toISOString() }
-                            : {}),
-                        }),
-                      }
+                      ...prev,
+                      release_txid: releaseTxid ?? prev.release_txid,
+                      delivery_notes: JSON.stringify({
+                        ...parseOrderMetadata(prev.delivery_notes).metadata,
+                        payout_status: newStat,
+                        ...(newStat === "SETTLED"
+                          ? { settled_at: new Date().toISOString() }
+                          : {}),
+                      }),
+                    }
                     : prev
                 );
               }}
-              onRetryPayout={releaseFunds}
             />
           )}
         </div>
@@ -1009,8 +1109,60 @@ function OrderContent({ id }: { id: string }) {
       {/* =========================================================================
           BUYER MODE (isSeller = false)
           ========================================================================= */}
-      {isBuyer && (
+      {isBuyer && !isAuthenticatedBuyer && (
+        <div className="mb-5 rounded-2xl border border-white/[0.08] bg-[#11141A] p-5 text-xs text-zinc-300 leading-relaxed">
+          <p className="font-semibold text-white text-sm">
+            Public Escrow Status View
+          </p>
+          <p className="mt-1.5 text-zinc-400">
+            Amounts, transaction signatures, delivery PIN, and release controls
+            are hidden from unauthenticated links. To manage this escrow, open
+            this page from your checkout browser or paste your saved{" "}
+            <code className="font-mono text-emerald-400">#buyerKey=</code> or{" "}
+            <code className="font-mono text-emerald-400">#key=</code> tracker
+            link.
+          </p>
+        </div>
+      )}
+
+      {isAuthenticatedBuyer && (
         <div className="mb-5 space-y-5">
+          {!released && (
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] p-4 text-xs text-zinc-200">
+              <div className="flex items-start gap-2.5">
+                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
+                <div>
+                  <p className="font-semibold text-white">
+                    {activeBuyerKey
+                      ? "Save Your Private Buyer Tracker Link"
+                      : "Buyer Authorization Key Required to Release"}
+                  </p>
+                  <p className="mt-0.5 leading-relaxed text-zinc-300">
+                    {activeBuyerKey
+                      ? "Bookmark or copy this link now. Only your private tracker link holds the key needed to release funds or open a dispute on another device."
+                      : "Open this page from the browser where you submitted checkout (or via your saved #buyerKey= tracker link) to confirm delivery and release funds."}
+                  </p>
+                </div>
+              </div>
+              {activeBuyerKey && (
+                <button
+                  type="button"
+                  onClick={() => void copyPrivateBuyerLink()}
+                  className="inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#090B0E] px-3 py-1.5 text-xs font-semibold text-[#38BDF8] hover:bg-[#161A22] transition"
+                >
+                  {copiedBuyerLink ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copiedBuyerLink
+                    ? "Private Link Copied!"
+                    : "Save Tracker Link"}
+                </button>
+              )}
+            </div>
+          )}
+
           {isHeld && (
             <div
               className={`${cardClass} border-emerald-500/30 bg-emerald-500/[0.06] p-5 text-left`}
@@ -1071,7 +1223,7 @@ function OrderContent({ id }: { id: string }) {
               </div>
 
               {metadata.rider_phone &&
-              metadata.rider_phone !== "Digital / Direct Pickup" ? (
+                metadata.rider_phone !== "Digital / Direct Pickup" ? (
                 <div className="mt-4 flex flex-col items-center justify-center gap-2 sm:flex-row">
                   <a
                     href={`tel:${metadata.rider_phone}`}
@@ -1159,7 +1311,7 @@ function OrderContent({ id }: { id: string }) {
       {/* =========================================================================
           TIMESTAMPED ESCROW RECEIPT
           ========================================================================= */}
-      {released && (
+      {released && (isSeller || isAuthenticatedBuyer) && (
         <div className={`${cardClass} mb-5 overflow-hidden p-6`}>
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
             <div className="flex items-center gap-2.5">
@@ -1189,8 +1341,8 @@ function OrderContent({ id }: { id: string }) {
                 <span className="font-mono text-zinc-200 tabular-nums">
                   {order.funded_at || order.paid_at
                     ? new Date(
-                        order.funded_at || order.paid_at!
-                      ).toLocaleString()
+                      order.funded_at || order.paid_at!
+                    ).toLocaleString()
                     : new Date(order.created_at).toLocaleString()}
                 </span>
                 {depositTxid && (
@@ -1394,9 +1546,24 @@ function OrderContent({ id }: { id: string }) {
         open={disputeDrawerOpen}
         order={order}
         isSeller={isSeller}
+        sellerKey={activeSellerKey}
+        buyerKey={activeBuyerKey}
         onClose={() => setDisputeDrawerOpen(false)}
-        onStatusUpdated={(newStatus) => {
-          setOrder((prev) => (prev ? { ...prev, status: newStatus } : prev));
+        onStatusUpdated={(newStatus, deliveryNotes) => {
+          setOrder((prev) =>
+            prev
+              ? {
+                ...prev,
+                status: newStatus,
+                delivery_notes: deliveryNotes ?? prev.delivery_notes,
+              }
+              : prev
+          );
+        }}
+        onMetadataUpdated={(updatedMeta) => {
+          setOrder((prev) =>
+            prev ? { ...prev, delivery_notes: JSON.stringify(updatedMeta) } : prev
+          );
         }}
       />
 

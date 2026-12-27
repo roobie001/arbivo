@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import { isValidSolanaSignature } from "@/lib/solana";
+import { authenticateOrderActor, isValidUuid } from "@/lib/server-auth";
 import {
   mergeOrderMetadata,
   parseOrderMetadata,
@@ -12,6 +13,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 interface MetaRequestBody {
+  key?: string;
+  buyerKey?: string;
   patch?: Partial<OrderMetadata>;
   disputeMessage?: DisputeMessage;
   payout_status?: "PROCESSING" | "SETTLED" | "FAILED";
@@ -24,11 +27,24 @@ interface MetaRequestBody {
   waybill_notes?: string;
 }
 
+function isSafePhotoUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const trimmed = url.trim();
+  if (trimmed.length === 0 || trimmed.length > 6_000_000) return false;
+  return trimmed.startsWith("data:image/") || trimmed.startsWith("https://");
+}
+
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  if (!isValidUuid(id)) {
+    return NextResponse.json(
+      { success: false, error: "Order not found." },
+      { status: 404 }
+    );
+  }
   let body: MetaRequestBody;
   try {
     body = await request.json();
@@ -40,6 +56,18 @@ export async function POST(
   }
 
   const admin = getSupabaseAdmin();
+  const actor = await authenticateOrderActor(admin, request, id, {
+    bodyKey: body?.key,
+    bodyBuyerKey: body?.buyerKey,
+  });
+
+  if (!actor.role) {
+    return NextResponse.json(
+      { success: false, error: "Per-order authorization key is required." },
+      { status: 403 }
+    );
+  }
+
   const { data: order, error: readError } = await admin
     .from("escrow_orders")
     .select("id, status, delivery_notes, buyer_address, release_txid")
@@ -61,6 +89,36 @@ export async function POST(
       body.patch?.payout_status ||
       body.patch?.settled_at
   );
+
+  const isSellerMutation = Boolean(
+    isPayoutUpdate ||
+      body.rider_phone !== undefined ||
+      body.waybill_notes !== undefined ||
+      (body.patch && Object.keys(body.patch).length > 0)
+  );
+
+  if (isSellerMutation && actor.role !== "seller") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Seller authorization is required for settlement or dispatch updates.",
+      },
+      { status: 403 }
+    );
+  }
+
+  const isBuyerAddressUpdate = Boolean(
+    body.doorstep_address !== undefined || body.landmark !== undefined
+  );
+  if (isBuyerAddressUpdate && actor.role !== "buyer") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Buyer authorization is required for delivery address updates.",
+      },
+      { status: 403 }
+    );
+  }
 
   if (order.status === "DISPUTED" && isPayoutUpdate) {
     return NextResponse.json(
@@ -92,15 +150,21 @@ export async function POST(
   }
 
   const { metadata } = parseOrderMetadata(order.delivery_notes);
-  const patch: Partial<OrderMetadata> = { ...(body.patch || {}) };
+  const patch: Partial<OrderMetadata> =
+    actor.role === "seller" && body.patch ? { ...body.patch } : {};
 
-  if (body.payout_status) patch.payout_status = body.payout_status;
-  if (body.settled_at) patch.settled_at = body.settled_at;
-  if (body.payout_error !== undefined) patch.payout_error = body.payout_error;
-  if (body.doorstep_address) patch.doorstep_address = body.doorstep_address;
-  if (body.landmark) patch.landmark = body.landmark;
-  if (body.rider_phone) patch.rider_phone = body.rider_phone;
-  if (body.waybill_notes) patch.waybill_notes = body.waybill_notes;
+  if (actor.role === "seller") {
+    if (body.payout_status) patch.payout_status = body.payout_status;
+    if (body.settled_at) patch.settled_at = body.settled_at;
+    if (body.payout_error !== undefined) patch.payout_error = body.payout_error;
+    if (body.rider_phone) patch.rider_phone = body.rider_phone;
+    if (body.waybill_notes) patch.waybill_notes = body.waybill_notes;
+  }
+
+  if (actor.role === "buyer") {
+    if (body.doorstep_address) patch.doorstep_address = body.doorstep_address;
+    if (body.landmark) patch.landmark = body.landmark;
+  }
 
   if (validatedReleaseSig) {
     patch.payout_status = "SETTLED";
@@ -110,10 +174,31 @@ export async function POST(
   }
 
   if (body.disputeMessage) {
+    if (
+      body.disputeMessage.photoUrl !== undefined &&
+      !isSafePhotoUrl(body.disputeMessage.photoUrl)
+    ) {
+      return NextResponse.json(
+        { success: false, error: "Invalid dispute photo format or size." },
+        { status: 400 }
+      );
+    }
     const thread = Array.isArray(metadata.dispute_thread)
       ? [...metadata.dispute_thread]
       : [];
-    thread.push(body.disputeMessage);
+    thread.push({
+      id:
+        typeof body.disputeMessage.id === "string" && body.disputeMessage.id.trim()
+          ? body.disputeMessage.id.trim()
+          : `msg_${Date.now()}`,
+      sender: actor.role === "seller" ? "seller" : "buyer",
+      text: String(body.disputeMessage.text ?? "").trim(),
+      photoUrl: body.disputeMessage.photoUrl,
+      createdAt:
+        typeof body.disputeMessage.createdAt === "string"
+          ? body.disputeMessage.createdAt
+          : new Date().toISOString(),
+    });
     patch.dispute_thread = thread;
   }
 

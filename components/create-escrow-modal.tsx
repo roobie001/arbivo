@@ -135,8 +135,13 @@ export function CreateEscrowModal({
     async function hydrate() {
       const savedProfile = getSavedSellerProfile();
       const url = new URL(window.location.href);
+      const hashParams =
+        url.hash.length > 1 ? new URLSearchParams(url.hash.slice(1)) : null;
+      const hashToken = hashParams?.get("sellerToken")?.trim() || null;
+      const queryToken = url.searchParams.get("sellerToken")?.trim() || null;
       const token =
-        url.searchParams.get("sellerToken") ??
+        hashToken ??
+        queryToken ??
         savedProfile?.seller_secret_token ??
         localStorage.getItem(SELLER_TOKEN_KEY);
 
@@ -146,13 +151,14 @@ export function CreateEscrowModal({
       }
 
       try {
-        const response = await fetch(
-          `/api/seller?token=${encodeURIComponent(token)}`
-        );
+        const response = await fetch("/api/seller", {
+          headers: { "x-arbivo-seller-token": token },
+          cache: "no-store",
+        });
         if (response.ok) {
           const data = (await response.json()) as { seller: Seller };
           if (active && data.seller) {
-            setSeller(data.seller);
+            setSeller({ ...data.seller, seller_secret_token: token });
             setStoreName(data.seller.store_name);
             setSocialHandle(data.seller.social_handle ?? "");
             setPayoutAddress(data.seller.payout_address);
@@ -162,10 +168,10 @@ export function CreateEscrowModal({
               phone: savedProfile?.phone || "",
               social_handle: data.seller.social_handle ?? "",
               payout_address: data.seller.payout_address,
-              seller_secret_token: data.seller.seller_secret_token,
+              seller_secret_token: token,
             });
 
-            if (url.searchParams.has("sellerToken")) {
+            if (hashToken || url.searchParams.has("sellerToken")) {
               window.history.replaceState({}, "", window.location.pathname);
             }
           }
@@ -221,14 +227,17 @@ export function CreateEscrowModal({
 
     setSaving(true);
     try {
+      const existingToken =
+        seller?.seller_secret_token ??
+        localStorage.getItem(SELLER_TOKEN_KEY) ??
+        undefined;
       const response = await fetch("/api/seller", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(existingToken ? { "x-arbivo-seller-token": existingToken } : {}),
+        },
         body: JSON.stringify({
-          seller_secret_token:
-            seller?.seller_secret_token ??
-            localStorage.getItem(SELLER_TOKEN_KEY) ??
-            undefined,
           store_name: storeName.trim(),
           social_handle: socialHandle.trim() || phone || null,
           payout_address: payoutAddress.trim(),
@@ -236,19 +245,24 @@ export function CreateEscrowModal({
       });
       const data = (await response.json()) as {
         seller?: Seller;
+        seller_secret_token?: string;
         error?: string;
       };
       if (!response.ok || !data.seller) {
         throw new Error(data.error ?? "Failed to save profile.");
       }
 
-      setSeller(data.seller);
+      const resolvedToken = data.seller_secret_token ?? existingToken;
+      setSeller({
+        ...data.seller,
+        ...(resolvedToken ? { seller_secret_token: resolvedToken } : {}),
+      });
       const profileData: SellerProfile = {
         store_name: data.seller.store_name,
         phone,
         social_handle: data.seller.social_handle ?? "",
         payout_address: data.seller.payout_address,
-        seller_secret_token: data.seller.seller_secret_token,
+        seller_secret_token: resolvedToken,
       };
       saveSellerProfile(profileData);
       setEditing(false);
@@ -264,6 +278,9 @@ export function CreateEscrowModal({
   async function createOrder(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    setResult(null);
+    setSellerResult(null);
+    setWhatsAppUrl(null);
 
     const sellerToken =
       seller?.seller_secret_token ??
@@ -298,7 +315,7 @@ export function CreateEscrowModal({
     if (!vaultAddress) {
       setError(
         vaultError ||
-          "Arbivo escrow vault address is not configured. Set NEXT_PUBLIC_ARBIVO_VAULT_ADDRESS."
+        "Arbivo escrow vault address is not configured. Set NEXT_PUBLIC_ARBIVO_VAULT_ADDRESS."
       );
       return;
     }
@@ -323,7 +340,6 @@ export function CreateEscrowModal({
         seller_phone: phone,
         vendor_address: payout,
         seller_wallet_address: payout,
-        escrow_vault_address: vaultAddress,
         network: activeNetwork,
         token_symbol: tokenSymbol,
       };
@@ -345,9 +361,8 @@ export function CreateEscrowModal({
       }
 
       const payLink = `${window.location.origin}/pay/${data.id}`;
-      const trackLink = `${window.location.origin}/order/${data.id}${
-        data.sellerKey ? `?key=${encodeURIComponent(data.sellerKey)}` : ""
-      }`;
+      const trackLink = `${window.location.origin}/order/${data.id}${data.sellerKey ? `#key=${encodeURIComponent(data.sellerKey)}` : ""
+        }`;
 
       setResult(payLink);
       setSellerResult(trackLink);
@@ -411,11 +426,19 @@ export function CreateEscrowModal({
 
   const profileReady = Boolean(seller) && !editing;
   const syncLink = seller
-    ? `${window.location.origin}/?sellerToken=${seller.seller_secret_token}`
+    ? `${window.location.origin}/#sellerToken=${encodeURIComponent(seller.seller_secret_token ?? "")}`
     : "";
 
   const calculatedTotal =
     (Number.parseFloat(itemPrice) || 0) + (Number.parseFloat(deliveryFee) || 0);
+
+  function handleClose() {
+    setResult(null);
+    setSellerResult(null);
+    setWhatsAppUrl(null);
+    setError(null);
+    onClose();
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-sm p-0 sm:items-center sm:p-4">
@@ -435,22 +458,20 @@ export function CreateEscrowModal({
                 <button
                   type="button"
                   onClick={() => handleToggleNetwork("devnet")}
-                  className={`rounded-full px-2.5 py-0.5 transition ${
-                    activeNetwork === "devnet"
-                      ? "bg-[#38BDF8]/15 text-[#38BDF8]"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  className={`rounded-full px-2.5 py-0.5 transition ${activeNetwork === "devnet"
+                    ? "bg-[#38BDF8]/15 text-[#38BDF8]"
+                    : "text-zinc-400 hover:text-zinc-200"
+                    }`}
                 >
                   Devnet
                 </button>
                 <button
                   type="button"
                   onClick={() => handleToggleNetwork("mainnet-beta")}
-                  className={`rounded-full px-2.5 py-0.5 transition ${
-                    activeNetwork === "mainnet-beta"
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
+                  className={`rounded-full px-2.5 py-0.5 transition ${activeNetwork === "mainnet-beta"
+                    ? "bg-emerald-500/15 text-emerald-400"
+                    : "text-zinc-400 hover:text-zinc-200"
+                    }`}
                 >
                   Mainnet
                 </button>
@@ -462,7 +483,7 @@ export function CreateEscrowModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close"
             className="rounded-xl p-2 text-zinc-400 hover:bg-white/10 hover:text-white shrink-0"
           >
@@ -525,11 +546,10 @@ export function CreateEscrowModal({
                       key={token}
                       type="button"
                       onClick={() => setTokenSymbol(token)}
-                      className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${
-                        tokenSymbol === token
-                          ? "bg-[#10B981] text-[#04130D] font-bold shadow-sm"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
+                      className={`min-h-[42px] rounded-lg text-xs font-semibold transition ${tokenSymbol === token
+                        ? "bg-[#10B981] text-[#04130D] font-bold shadow-sm"
+                        : "text-zinc-400 hover:text-white"
+                        }`}
                     >
                       {token === "USDC" ? "USDC (SPL)" : "SOL (Native)"}
                     </button>
@@ -748,11 +768,10 @@ export function CreateEscrowModal({
               />
               {payoutAddress && (
                 <p
-                  className={`mt-1.5 flex items-center gap-1.5 text-xs ${
-                    isValidSolanaAddress(payoutAddress)
-                      ? "text-emerald-400"
-                      : "text-rose-400"
-                  }`}
+                  className={`mt-1.5 flex items-center gap-1.5 text-xs ${isValidSolanaAddress(payoutAddress)
+                    ? "text-emerald-400"
+                    : "text-rose-400"
+                    }`}
                 >
                   {isValidSolanaAddress(payoutAddress) ? (
                     <Check className="h-3.5 w-3.5 shrink-0" />
@@ -815,6 +834,16 @@ export function CreateEscrowModal({
                 {copiedBuyer ? "Copied!" : "1-Click Copy Link"}
               </button>
 
+              <a
+                href={result}
+                target="_blank"
+                rel="noreferrer"
+                className={`${secondaryButtonClass} flex-1`}
+              >
+                <ExternalLink className="h-4 w-4" />
+                Open Checkout
+              </a>
+
               {whatsAppUrl && (
                 <a
                   href={whatsAppUrl}
@@ -823,7 +852,7 @@ export function CreateEscrowModal({
                   className={`${secondaryButtonClass} flex-1 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/15`}
                 >
                   <ExternalLink className="h-4 w-4" />
-                  Share to WhatsApp
+                  WhatsApp
                 </a>
               )}
             </div>

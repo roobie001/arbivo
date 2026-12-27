@@ -1,15 +1,21 @@
+import { Connection } from "@solana/web3.js";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import {
+  getArbivoVaultAddress,
+  getSolanaRpcUrl,
+  isValidSolanaAddress,
   isValidSolanaSignature,
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
 } from "@/lib/solana";
 import {
   findPaymentSignaturesByReference,
-  findVaultRecentConfirmedSignatures,
   verifySolanaEscrowDeposit,
 } from "@/lib/solana-verifier";
+import { authenticateOrderActor, isValidUuid } from "@/lib/server-auth";
+import { enforceOrderRateLimits } from "@/lib/rate-limit";
+import { parseOrderMetadata } from "@/lib/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -130,14 +136,24 @@ async function recordVerifiedDeposit(
   });
 }
 
-export async function GET(_request: NextRequest, { params }: RouteContext) {
+export async function GET(request: NextRequest, { params }: RouteContext) {
   const { id } = await params;
-  if (!id) {
+  if (!isValidUuid(id)) {
     return NextResponse.json(
-      { success: false, error: "Missing order ID." },
-      { status: 400 }
+      { success: false, error: "Order not found." },
+      { status: 404 }
     );
   }
+
+  const rateLimitRes = enforceOrderRateLimits({
+    request,
+    routeName: "verify-payment",
+    orderId: id,
+    perIpLimit: 120,
+    perOrderLimit: 90,
+    windowMs: 60_000,
+  });
+  if (rateLimitRes) return rateLimitRes;
 
   let admin;
   try {
@@ -155,10 +171,21 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
     );
   }
 
+  const actor = await authenticateOrderActor(admin, request, id);
+  if (actor.role !== "buyer") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Buyer authorization key is required to verify payment.",
+      },
+      { status: 403 }
+    );
+  }
+
   const { data: order, error } = await admin
     .from("escrow_orders")
     .select(
-      "id, status, amount, delivery_fee, network, token_symbol, reference_pubkey, escrow_vault_address, deposit_txid, fund_txid, funded_at, confirmations, created_at"
+      "id, status, amount, delivery_fee, network, token_symbol, reference_pubkey, escrow_vault_address, buyer_wallet, deposit_txid, fund_txid, funded_at, confirmations, created_at"
     )
     .eq("id", id)
     .maybeSingle();
@@ -197,10 +224,40 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
   const totalAmount = Number(order.amount) + Number(order.delivery_fee || 0);
-  const checkedSigs = new Set<string>();
+  const amountEpsilon = tokenSymbol === "SOL" ? 1e-6 : 1e-5;
+  let expectedVaultAddress: string;
+  try {
+    expectedVaultAddress = getArbivoVaultAddress();
+  } catch (err) {
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Escrow vault address is not configured.",
+      },
+      { status: 500 }
+    );
+  }
+
+  if (
+    order.escrow_vault_address &&
+    order.escrow_vault_address !== expectedVaultAddress
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        verified: false,
+        error: "Order escrow vault address does not match the configured Arbivo vault.",
+      },
+      { status: 409 }
+    );
+  }
+
   let lastRpcError: string | undefined;
 
-  // 1. Primary lookup: by unique Solana Pay reference_pubkey
+  // Strictly reference-based deposit detection (no shared-vault fallback scan)
   if (order.reference_pubkey) {
     const refLookup = await findPaymentSignaturesByReference(
       order.reference_pubkey,
@@ -210,73 +267,26 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
     if (refLookup.rpcError) lastRpcError = refLookup.rpcError;
 
     for (const signature of refLookup.signatures) {
-      checkedSigs.add(signature);
       const verifyResult = await verifySolanaEscrowDeposit({
         signature,
         network,
         tokenSymbol,
-        expectedVaultAddress: order.escrow_vault_address,
+        expectedVaultAddress,
         expectedAmount: totalAmount,
         expectedReference: order.reference_pubkey,
       });
 
-      if (verifyResult.verified) {
+      if (
+        verifyResult.verified &&
+        verifyResult.actualAmount !== undefined &&
+        Math.abs(verifyResult.actualAmount - totalAmount) <= amountEpsilon
+      ) {
         return recordVerifiedDeposit(id, signature);
       }
     }
   }
 
-  // 2. Fallback lookup: scan recent confirmed vault signatures when wallets strip `reference=`
-  const createdMs = order.created_at
-    ? new Date(order.created_at).getTime()
-    : Date.now();
-  const minBlockTimeSec = Math.floor(createdMs / 1000) - 120;
-
-  const vaultLookup = await findVaultRecentConfirmedSignatures(
-    order.escrow_vault_address,
-    network,
-    minBlockTimeSec,
-    15
-  );
-  if (vaultLookup.rpcError && !lastRpcError) {
-    lastRpcError = vaultLookup.rpcError;
-  }
-
-  const candidateSigs = vaultLookup.signatures.filter(
-    (sig) => !checkedSigs.has(sig)
-  );
-
-  if (candidateSigs.length > 0) {
-    // Filter out signatures already recorded on any order
-    const { data: usedRows } = await admin
-      .from("escrow_orders")
-      .select("deposit_txid, fund_txid")
-      .in("deposit_txid", candidateSigs);
-
-    const usedSet = new Set<string>();
-    for (const row of usedRows ?? []) {
-      if (row.deposit_txid) usedSet.add(row.deposit_txid);
-      if (row.fund_txid) usedSet.add(row.fund_txid);
-    }
-
-    for (const sig of candidateSigs) {
-      if (usedSet.has(sig)) continue;
-      const verifyResult = await verifySolanaEscrowDeposit({
-        signature: sig,
-        network,
-        tokenSymbol,
-        expectedVaultAddress: order.escrow_vault_address,
-        expectedAmount: totalAmount,
-        expectedReference: null,
-      });
-
-      if (verifyResult.verified) {
-        return recordVerifiedDeposit(id, sig);
-      }
-    }
-  }
-
-  if (lastRpcError && candidateSigs.length === 0) {
+  if (lastRpcError) {
     return NextResponse.json(
       {
         success: false,
@@ -303,16 +313,27 @@ export async function GET(_request: NextRequest, { params }: RouteContext) {
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   const { id } = await params;
-  if (!id) {
+  if (!isValidUuid(id)) {
     return NextResponse.json(
-      { success: false, error: "Missing order ID." },
-      { status: 400 }
+      { success: false, error: "Order not found." },
+      { status: 404 }
     );
   }
+
+  const rateLimitRes = enforceOrderRateLimits({
+    request,
+    routeName: "verify-payment",
+    orderId: id,
+    perIpLimit: 15,
+    perOrderLimit: 10,
+    windowMs: 60_000,
+  });
+  if (rateLimitRes) return rateLimitRes;
 
   const body = (await request.json().catch(() => null)) as {
     signature?: string;
     txid?: string;
+    buyerKey?: string;
   } | null;
   const rawSig = (body?.signature ?? body?.txid)?.trim();
 
@@ -343,10 +364,23 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     );
   }
 
+  const actor = await authenticateOrderActor(admin, request, id, {
+    bodyBuyerKey: body?.buyerKey,
+  });
+  if (actor.role !== "buyer") {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Buyer authorization key is required to verify payment.",
+      },
+      { status: 403 }
+    );
+  }
+
   const { data: order, error: fetchError } = await admin
     .from("escrow_orders")
     .select(
-      "id, status, amount, delivery_fee, network, token_symbol, escrow_vault_address, deposit_txid, fund_txid"
+      "id, status, amount, delivery_fee, network, token_symbol, escrow_vault_address, buyer_wallet, deposit_txid, fund_txid, delivery_notes, created_at"
     )
     .eq("id", id)
     .maybeSingle();
@@ -391,12 +425,43 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   const network = normalizeSolanaNetwork(order.network);
   const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
   const totalAmount = Number(order.amount) + Number(order.delivery_fee || 0);
+  const amountEpsilon = tokenSymbol === "SOL" ? 1e-6 : 1e-5;
+
+  let expectedVaultAddress: string;
+  try {
+    expectedVaultAddress = getArbivoVaultAddress();
+  } catch (err) {
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : "Escrow vault address is not configured.",
+      },
+      { status: 500 }
+    );
+  }
+
+  if (
+    order.escrow_vault_address &&
+    order.escrow_vault_address !== expectedVaultAddress
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          "Order escrow vault address does not match the configured Arbivo vault.",
+      },
+      { status: 409 }
+    );
+  }
 
   const verifyResult = await verifySolanaEscrowDeposit({
     signature: rawSig,
     network,
     tokenSymbol,
-    expectedVaultAddress: order.escrow_vault_address,
+    expectedVaultAddress,
     expectedAmount: totalAmount,
     expectedReference: null,
   });
@@ -407,11 +472,100 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
         success: false,
         error:
           verifyResult.reason ||
-          `Unable to verify this transaction signature on ${
-            network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
+          `Unable to verify this transaction signature on ${network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
           }.`,
       },
       { status: 400 }
+    );
+  }
+
+  // Exact transferred amount check (not merely >= expectedAmount)
+  if (
+    verifyResult.actualAmount === undefined ||
+    Math.abs(verifyResult.actualAmount - totalAmount) > amountEpsilon
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: `Transferred amount (${verifyResult.actualAmount ?? 0} ${tokenSymbol}) does not match the exact order total (${totalAmount} ${tokenSymbol}).`,
+      },
+      { status: 400 }
+    );
+  }
+
+  // Verify transaction recency and known buyer wallet signer if recorded on the order
+  try {
+    const connection = new Connection(getSolanaRpcUrl(network), {
+      commitment: "confirmed",
+      disableRetryOnRateLimit: true,
+    });
+    const parsedTx = await connection.getParsedTransaction(rawSig, {
+      maxSupportedTransactionVersion: 0,
+      commitment: "confirmed",
+    });
+
+    if (!parsedTx || parsedTx.meta?.err !== null) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Confirmed Solana transaction could not be validated.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (parsedTx.blockTime && order.created_at) {
+      const minBlockTimeSec =
+        Math.floor(new Date(order.created_at).getTime() / 1000) - 120;
+      if (parsedTx.blockTime < minBlockTimeSec) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "This Solana transaction predates the escrow order and cannot be used.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    const { metadata } = parseOrderMetadata(order.delivery_notes);
+    const metaRecord = metadata as Record<string, unknown>;
+    const candidateBuyerWallet =
+      typeof order.buyer_wallet === "string" &&
+      isValidSolanaAddress(order.buyer_wallet.trim())
+        ? order.buyer_wallet.trim()
+        : typeof metaRecord.buyer_wallet === "string"
+          ? metaRecord.buyer_wallet.trim()
+          : typeof metaRecord.buyer_wallet_address === "string"
+            ? metaRecord.buyer_wallet_address.trim()
+            : null;
+
+    if (candidateBuyerWallet && isValidSolanaAddress(candidateBuyerWallet)) {
+      const signers = parsedTx.transaction.message.accountKeys
+        .filter((k) => k.signer)
+        .map((k) => k.pubkey.toBase58());
+      if (!signers.includes(candidateBuyerWallet)) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "Transaction signer does not match the buyer wallet registered on this order.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+  } catch (err) {
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          err instanceof Error
+            ? `Failed to inspect Solana transaction signer: ${err.message}`
+            : "Failed to inspect Solana transaction signer.",
+      },
+      { status: 502 }
     );
   }
 

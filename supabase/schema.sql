@@ -3,10 +3,10 @@
 
 create extension if not exists pgcrypto;
 
--- 1. Sellers (passwordless vendor profiles)
+-- 1. Sellers (passwordless vendor profiles; token stored only as SHA-256 hash)
 create table if not exists sellers (
   id uuid primary key default gen_random_uuid(),
-  seller_secret_token text unique not null,
+  seller_token_hash text unique not null,
   store_name text not null,
   social_handle text,
   payout_address text not null,
@@ -32,6 +32,7 @@ create table if not exists escrow_orders (
   token_symbol text not null default 'USDC'
     check (token_symbol in ('USDC', 'SOL')),
   reference_pubkey text,
+  buyer_wallet text,
   buyer_address text,
   buyer_name text,
   buyer_phone text,
@@ -46,10 +47,11 @@ create table if not exists escrow_orders (
   created_at timestamptz not null default now()
 );
 
--- 3. Order Seller Authorization Secrets (service-role only)
+-- 3. Order Buyer & Seller Authorization Secrets (service-role only)
 create table if not exists escrow_order_secrets (
   order_id uuid primary key references escrow_orders (id) on delete cascade,
   seller_secret_key text not null unique,
+  buyer_secret_key text unique,
   created_at timestamptz not null default now()
 );
 
@@ -72,36 +74,29 @@ create index if not exists idx_escrow_orders_reference_pubkey
   on escrow_orders (reference_pubkey)
   where reference_pubkey is not null;
 
+create index if not exists idx_escrow_orders_buyer_wallet_open
+  on escrow_orders (buyer_wallet, created_at)
+  where buyer_wallet is not null;
+
 create index if not exists idx_escrow_dispute_messages_order_id
   on escrow_dispute_messages (order_id, created_at);
 
--- 6. Row Level Security & Policies
+-- 6. Row Level Security (Service-role only; zero anon/public policies)
 alter table sellers enable row level security;
 alter table escrow_orders enable row level security;
 alter table escrow_order_secrets enable row level security;
 alter table escrow_dispute_messages enable row level security;
 
 drop policy if exists "Sellers can read their profile by token" on sellers;
-create policy "Sellers can read their profile by token"
-  on sellers for select using (true);
-
 drop policy if exists "Anyone can read escrow orders" on escrow_orders;
-create policy "Anyone can read escrow orders"
-  on escrow_orders for select using (true);
-
 drop policy if exists "Anyone can update escrow orders except release" on escrow_orders;
-create policy "Anyone can update escrow orders except release"
-  on escrow_orders for update
-  using (status not in ('FUNDS_RELEASED'))
-  with check (status not in ('FUNDS_RELEASED'));
-
 drop policy if exists "Anyone can read dispute messages" on escrow_dispute_messages;
-create policy "Anyone can read dispute messages"
-  on escrow_dispute_messages for select using (true);
-
 drop policy if exists "Anyone can insert dispute messages" on escrow_dispute_messages;
-create policy "Anyone can insert dispute messages"
-  on escrow_dispute_messages for insert with check (true);
+
+revoke all on table sellers from anon, authenticated;
+revoke all on table escrow_orders from anon, authenticated;
+revoke all on table escrow_order_secrets from anon, authenticated;
+revoke all on table escrow_dispute_messages from anon, authenticated;
 
 -- 7. Optional Dispute Evidence Storage Bucket (for external image uploads)
 insert into storage.buckets (id, name, public)

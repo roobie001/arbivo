@@ -15,7 +15,12 @@ import {
   X,
 } from "lucide-react";
 import type { EscrowOrder } from "@/lib/supabase";
-import { parseOrderMetadata, type DisputeMessage } from "@/lib/storage";
+import {
+  getOrderBuyerKey,
+  parseOrderMetadata,
+  type DisputeMessage,
+  type OrderMetadata,
+} from "@/lib/storage";
 import {
   inputClass,
   labelClass,
@@ -27,8 +32,11 @@ interface DisputeDrawerProps {
   open: boolean;
   order: EscrowOrder;
   isSeller: boolean;
+  sellerKey?: string | null;
+  buyerKey?: string | null;
   onClose: () => void;
-  onStatusUpdated: (newStatus: "DISPUTED") => void;
+  onStatusUpdated: (newStatus: "DISPUTED", deliveryNotes?: string) => void;
+  onMetadataUpdated?: (metadata: OrderMetadata) => void;
 }
 
 const DISPUTE_REASONS = [
@@ -42,8 +50,11 @@ export function DisputeDrawer({
   open,
   order,
   isSeller,
+  sellerKey,
+  buyerKey,
   onClose,
   onStatusUpdated,
+  onMetadataUpdated,
 }: DisputeDrawerProps) {
   const [selectedReason, setSelectedReason] = useState<string>(
     DISPUTE_REASONS[0]
@@ -108,9 +119,21 @@ export function DisputeDrawer({
 
     setSubmittingDispute(true);
     try {
+      const resolvedBuyerKey = !isSeller
+        ? buyerKey ?? getOrderBuyerKey(order.id)
+        : null;
       const response = await fetch(`/api/orders/${order.id}/status`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(isSeller && sellerKey
+            ? { "x-arbivo-seller-key": sellerKey }
+            : {}),
+          ...(resolvedBuyerKey
+            ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+            : {}),
+        },
         body: JSON.stringify({
           status: "DISPUTED",
           dispute_category: selectedReason,
@@ -118,11 +141,14 @@ export function DisputeDrawer({
             initialStatement.trim() || `Dispute raised: ${selectedReason}`,
           photoUrl: photoPreview ?? undefined,
           sender: isSeller ? "seller" : "buyer",
+          ...(isSeller && sellerKey ? { key: sellerKey } : {}),
+          ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
         }),
       });
 
       const data = (await response.json()) as {
         success?: boolean;
+        delivery_notes?: string;
         error?: string;
       };
       if (!response.ok || !data.success) {
@@ -131,7 +157,8 @@ export function DisputeDrawer({
 
       setInitialStatement("");
       setPhotoPreview(null);
-      onStatusUpdated("DISPUTED");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      onStatusUpdated("DISPUTED", data.delivery_notes);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to register dispute."
@@ -157,22 +184,40 @@ export function DisputeDrawer({
     };
 
     try {
+      const resolvedBuyerKey = !isSeller
+        ? buyerKey ?? getOrderBuyerKey(order.id)
+        : null;
       const res = await fetch(`/api/orders/${order.id}/meta`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        credentials: "include",
+        headers: {
+          "content-type": "application/json",
+          ...(isSeller && sellerKey
+            ? { "x-arbivo-seller-key": sellerKey }
+            : {}),
+          ...(resolvedBuyerKey
+            ? { "x-arbivo-buyer-key": resolvedBuyerKey }
+            : {}),
+        },
         body: JSON.stringify({
           disputeMessage: disputeMsg,
+          ...(isSeller && sellerKey ? { key: sellerKey } : {}),
+          ...(resolvedBuyerKey ? { buyerKey: resolvedBuyerKey } : {}),
         }),
       });
 
       const resData = (await res.json()) as {
         success?: boolean;
+        metadata?: OrderMetadata;
         error?: string;
       };
       if (!res.ok || !resData.success) {
         throw new Error(resData.error ?? "Failed to send evidence.");
       }
 
+      if (resData.metadata) {
+        onMetadataUpdated?.(resData.metadata);
+      }
       setNewMessage("");
       setPhotoPreview(null);
       if (fileInputRef.current) fileInputRef.current.value = "";

@@ -34,7 +34,7 @@ export const supabase: SupabaseClient = new Proxy({} as SupabaseClient, {
 
 export type Seller = {
   id: string;
-  seller_secret_token: string;
+  seller_secret_token?: string;
   store_name: string;
   social_handle: string | null;
   payout_address: string;
@@ -66,6 +66,7 @@ export type EscrowOrder = {
   network?: "devnet" | "mainnet-beta";
   token_symbol?: "USDC" | "SOL";
   reference_pubkey?: string | null;
+  buyer_wallet?: string | null;
   buyer_address: string | null;
   buyer_name: string | null;
   buyer_phone: string | null;

@@ -1,15 +1,19 @@
+import { createHmac } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import {
+  getArbivoVaultAddress,
   isValidSolanaSignature,
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
 } from "@/lib/solana";
+import { verifySolanaEscrowDeposit } from "@/lib/solana-verifier";
 import {
   disburseSolanaVaultPayout,
   isVaultPayoutConfigured,
 } from "@/lib/solana-payout";
 import { mergeOrderMetadata, type PayoutStatus } from "@/lib/storage";
+import { extractBuyerKey, isValidUuid, safeEqual } from "@/lib/server-auth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,15 +24,46 @@ export async function POST(
 ) {
   try {
     const { id } = await params;
+    if (!isValidUuid(id)) {
+      return NextResponse.json(
+        { success: false, error: "Order not found." },
+        { status: 404 }
+      );
+    }
     const body = (await request.json().catch(() => null)) as {
       release_txid?: string;
+      buyerKey?: string;
     } | null;
 
     const admin = getSupabaseAdmin();
+
+    // Require the per-order buyer secret held by the party allowed to release.
+    const { data: secretRow } = await admin
+      .from("escrow_order_secrets")
+      .select("buyer_secret_key")
+      .eq("order_id", id)
+      .maybeSingle();
+
+    const presentedBuyerKey = extractBuyerKey(request, id, body?.buyerKey);
+    if (
+      !secretRow?.buyer_secret_key ||
+      !presentedBuyerKey ||
+      !safeEqual(presentedBuyerKey, secretRow.buyer_secret_key)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Buyer authorization key is required to release escrow funds.",
+        },
+        { status: 403 }
+      );
+    }
+
     const { data: order, error } = await admin
       .from("escrow_orders")
       .select(
-        "id, status, vendor_address, seller_wallet_address, amount, delivery_fee, network, token_symbol, release_txid, delivery_notes"
+        "id, status, vendor_address, seller_wallet_address, escrow_vault_address, amount, delivery_fee, network, token_symbol, deposit_txid, fund_txid, release_txid, delivery_notes"
       )
       .eq("id", id)
       .maybeSingle();
@@ -55,7 +90,17 @@ export async function POST(
         { status: 409 }
       );
     }
-    if (order.status === "FUNDS_RELEASED" && order.release_txid) {
+    if (order.status === "FUNDS_RELEASED") {
+      if (!order.release_txid) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "Order was already moved to FUNDS_RELEASED without a recorded payout transaction; automatic payout retry is disabled.",
+          },
+          { status: 409 }
+        );
+      }
       return NextResponse.json({
         success: true,
         status: "FUNDS_RELEASED",
@@ -64,20 +109,89 @@ export async function POST(
         settlementStatus: "SETTLED" as PayoutStatus,
       });
     }
-    if (order.status !== "DISPATCHED" && order.status !== "FUNDS_RELEASED") {
+    if (order.status !== "DISPATCHED") {
       return NextResponse.json(
         { success: false, error: "Only dispatched orders can be released." },
         { status: 409 }
       );
     }
 
-    const network = normalizeSolanaNetwork(order.network);
-    const tokenSymbol = normalizeTokenSymbol(order.token_symbol);
-    const sellerWalletAddress =
-      order.seller_wallet_address || order.vendor_address;
-    const totalAmount = Number(order.amount) + Number(order.delivery_fee || 0);
+    // Verify confirmed on-chain deposit matches expected order amount before claiming/releasing.
+    const depositSig = order.deposit_txid || order.fund_txid;
+    if (!depositSig || !isValidSolanaSignature(depositSig)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Cannot release funds: no confirmed on-chain deposit signature is recorded on this order.",
+        },
+        { status: 409 }
+      );
+    }
 
-    let payoutTxid: string | null = null;
+    let expectedVaultAddress: string;
+    try {
+      expectedVaultAddress = getArbivoVaultAddress();
+    } catch (err) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Escrow vault address is not configured.",
+        },
+        { status: 500 }
+      );
+    }
+
+    if (
+      order.escrow_vault_address &&
+      order.escrow_vault_address !== expectedVaultAddress
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Order escrow vault address does not match the configured Arbivo vault.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const expectedNetwork = normalizeSolanaNetwork(order.network);
+    const expectedToken = normalizeTokenSymbol(order.token_symbol);
+    const expectedTotal =
+      Number(order.amount) + Number(order.delivery_fee || 0);
+
+    const depositVerification = await verifySolanaEscrowDeposit({
+      signature: depositSig,
+      network: expectedNetwork,
+      tokenSymbol: expectedToken,
+      expectedVaultAddress,
+      expectedAmount: expectedTotal,
+      expectedReference: null,
+    });
+
+    const amountEpsilon = expectedToken === "SOL" ? 1e-6 : 1e-5;
+    if (
+      !depositVerification.verified ||
+      depositVerification.actualAmount === undefined ||
+      Math.abs(depositVerification.actualAmount - expectedTotal) > amountEpsilon
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            depositVerification.reason ||
+            `Confirmed on-chain deposit (${depositVerification.actualAmount ?? 0} ${expectedToken}) does not match expected order total (${expectedTotal} ${expectedToken}).`,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Validate optional caller-provided release signature BEFORE claiming row.
+    let explicitReleaseSig: string | null = null;
     if (
       body?.release_txid &&
       typeof body.release_txid === "string" &&
@@ -93,8 +207,74 @@ export async function POST(
           { status: 400 }
         );
       }
-      payoutTxid = cleanSig;
-    } else if (isVaultPayoutConfigured()) {
+      explicitReleaseSig = cleanSig;
+    }
+
+    const webhookUrl = process.env.ARBIVO_PAYOUT_WEBHOOK_URL?.trim();
+    const webhookSecret = process.env.ARBIVO_PAYOUT_WEBHOOK_SECRET?.trim();
+    if (
+      !explicitReleaseSig &&
+      !isVaultPayoutConfigured() &&
+      webhookUrl &&
+      !webhookSecret
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "Server misconfiguration: ARBIVO_PAYOUT_WEBHOOK_SECRET must be set when ARBIVO_PAYOUT_WEBHOOK_URL is configured.",
+        },
+        { status: 500 }
+      );
+    }
+
+    // Atomically claim the DISPATCHED order BEFORE transferring vault funds so
+    // concurrent release requests cannot execute a double payout.
+    const claimedNotes = mergeOrderMetadata(order.delivery_notes, {
+      payout_status: explicitReleaseSig ? "SETTLED" : "PROCESSING",
+      ...(explicitReleaseSig ? { settled_at: new Date().toISOString() } : {}),
+    });
+
+    const { data: claimedOrder, error: claimError } = await admin
+      .from("escrow_orders")
+      .update({
+        status: "FUNDS_RELEASED",
+        release_txid: explicitReleaseSig,
+        delivery_notes: claimedNotes,
+      })
+      .eq("id", id)
+      .eq("status", "DISPATCHED")
+      .select(
+        "id, status, vendor_address, seller_wallet_address, amount, delivery_fee, network, token_symbol, release_txid, delivery_notes"
+      )
+      .maybeSingle();
+
+    if (claimError) {
+      console.error("[orders/release] atomic claim failed:", claimError);
+      return NextResponse.json(
+        { success: false, error: claimError.message },
+        { status: 500 }
+      );
+    }
+    if (!claimedOrder) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Order was already claimed or modified by another request.",
+        },
+        { status: 409 }
+      );
+    }
+
+    const network = normalizeSolanaNetwork(claimedOrder.network);
+    const tokenSymbol = normalizeTokenSymbol(claimedOrder.token_symbol);
+    const sellerWalletAddress =
+      claimedOrder.seller_wallet_address || claimedOrder.vendor_address;
+    const totalAmount =
+      Number(claimedOrder.amount) + Number(claimedOrder.delivery_fee || 0);
+
+    let payoutTxid: string | null = explicitReleaseSig;
+    if (!payoutTxid && isVaultPayoutConfigured()) {
       try {
         const result = await disburseSolanaVaultPayout({
           network,
@@ -109,28 +289,42 @@ export async function POST(
             ? err.message
             : "Automated Solana vault payout failed.";
         console.error("[orders/release] vault disbursement failed:", err);
+        await admin
+          .from("escrow_orders")
+          .update({
+            delivery_notes: mergeOrderMetadata(claimedOrder.delivery_notes, {
+              payout_status: "FAILED",
+              payout_error: reason,
+            }),
+          })
+          .eq("id", id);
         return NextResponse.json(
           {
             success: false,
-            error: `Vault payout failed on ${
-              network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
-            }: ${reason}`,
+            error: `Vault payout failed on ${network === "devnet" ? "Solana Devnet" : "Solana Mainnet"
+              }: ${reason}`,
           },
           { status: 502 }
         );
       }
-    } else if (process.env.ARBIVO_PAYOUT_WEBHOOK_URL?.trim()) {
-      const webhookUrl = process.env.ARBIVO_PAYOUT_WEBHOOK_URL.trim();
+    } else if (!payoutTxid && webhookUrl && webhookSecret) {
+      const payloadJson = JSON.stringify({
+        orderId: id,
+        network,
+        tokenSymbol,
+        sellerWalletAddress,
+        amount: totalAmount,
+      });
+      const signatureHex = createHmac("sha256", webhookSecret)
+        .update(payloadJson, "utf8")
+        .digest("hex");
       const payoutRes = await fetch(webhookUrl, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          orderId: id,
-          network,
-          tokenSymbol,
-          sellerWalletAddress,
-          amount: totalAmount,
-        }),
+        headers: {
+          "content-type": "application/json",
+          "x-arbivo-webhook-signature": signatureHex,
+        },
+        body: payloadJson,
         signal: AbortSignal.timeout(8000),
       });
       const payoutJson = (await payoutRes.json().catch(() => null)) as {
@@ -139,12 +333,22 @@ export async function POST(
         error?: string;
       } | null;
       if (!payoutRes.ok) {
+        const reason =
+          payoutJson?.error ||
+          `Settlement webhook rejected payout with status ${payoutRes.status}.`;
+        await admin
+          .from("escrow_orders")
+          .update({
+            delivery_notes: mergeOrderMetadata(claimedOrder.delivery_notes, {
+              payout_status: "FAILED",
+              payout_error: reason,
+            }),
+          })
+          .eq("id", id);
         return NextResponse.json(
           {
             success: false,
-            error:
-              payoutJson?.error ||
-              `Settlement webhook rejected payout with status ${payoutRes.status}.`,
+            error: reason,
           },
           { status: 502 }
         );
@@ -152,56 +356,46 @@ export async function POST(
       payoutTxid = payoutJson?.signature ?? payoutJson?.txid ?? null;
     }
 
-    if (order.status === "FUNDS_RELEASED" && !payoutTxid) {
-      return NextResponse.json({
-        success: true,
-        status: "FUNDS_RELEASED",
-        settlementStatus: "PROCESSING" as PayoutStatus,
-      });
-    }
-
     const settlementStatus: PayoutStatus = payoutTxid
       ? "SETTLED"
       : "PROCESSING";
-    const updatedNotes = mergeOrderMetadata(order.delivery_notes, {
-      payout_status: settlementStatus,
-      ...(payoutTxid ? { settled_at: new Date().toISOString() } : {}),
-    });
 
-    const { data: releasedOrder, error: updateError } = await admin
-      .from("escrow_orders")
-      .update({
-        status: "FUNDS_RELEASED",
-        release_txid: payoutTxid,
-        delivery_notes: updatedNotes,
-      })
-      .eq("id", id)
-      .in("status", ["DISPATCHED", "FUNDS_RELEASED"])
-      .select("id, status, release_txid")
-      .maybeSingle();
+    if (payoutTxid && !explicitReleaseSig) {
+      const updatedNotes = mergeOrderMetadata(claimedOrder.delivery_notes, {
+        payout_status: "SETTLED",
+        settled_at: new Date().toISOString(),
+      });
+      const { error: sigUpdateError } = await admin
+        .from("escrow_orders")
+        .update({
+          release_txid: payoutTxid,
+          delivery_notes: updatedNotes,
+        })
+        .eq("id", id)
+        .eq("status", "FUNDS_RELEASED")
+        .is("release_txid", null);
 
-    if (updateError) {
-      console.error("[orders/release] payout update failed:", updateError);
-      return NextResponse.json(
-        { success: false, error: updateError.message },
-        { status: 500 }
-      );
-    }
-    if (!releasedOrder) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Order was changed before the payout could be recorded.",
-        },
-        { status: 409 }
-      );
+      if (sigUpdateError) {
+        console.error(
+          "[orders/release] failed to persist payout signature:",
+          sigUpdateError
+        );
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              "Payout executed on-chain, but failed to persist release_txid.",
+          },
+          { status: 500 }
+        );
+      }
     }
 
     return NextResponse.json({
       success: true,
       status: "FUNDS_RELEASED",
-      payoutTxid: releasedOrder.release_txid ?? undefined,
-      release_txid: releasedOrder.release_txid ?? undefined,
+      payoutTxid: payoutTxid ?? undefined,
+      release_txid: payoutTxid ?? undefined,
       settlementStatus,
     });
   } catch (error) {

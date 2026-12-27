@@ -27,12 +27,14 @@ import { cardClass, inputClass, primaryButtonClass } from "@/lib/ui";
 
 interface SellerSettlementCardProps {
   order: EscrowOrder;
+  sellerKey?: string | null;
   onSettlementUpdated?: (newStatus: PayoutStatus, releaseTxid?: string) => void;
   onRetryPayout?: () => Promise<void>;
 }
 
 export function SellerSettlementCard({
   order,
+  sellerKey,
   onSettlementUpdated,
   onRetryPayout,
 }: SellerSettlementCardProps) {
@@ -92,8 +94,12 @@ export function SellerSettlementCard({
       const now = new Date().toISOString();
       const res = await fetch(`/api/orders/${order.id}/meta`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(sellerKey ? { "x-arbivo-seller-key": sellerKey } : {}),
+        },
         body: JSON.stringify({
+          ...(sellerKey ? { key: sellerKey } : {}),
           payout_status: "SETTLED",
           settled_at: now,
           ...(trimmedSig ? { release_txid: trimmedSig } : {}),
@@ -368,25 +374,79 @@ export function SellerSettlementCard({
                 </p>
                 <p className="mt-1 text-xs text-rose-200/90 leading-relaxed">
                   {payoutError ||
-                    "Network timeout broadcasting settlement transaction on Solana."}
+                    "Network timeout broadcasting settlement transaction on Solana. Check your destination wallet on Solscan or confirm manual payout below."}
                 </p>
               </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void handleRetry()}
-            disabled={retrying}
-            className={`${primaryButtonClass} w-full`}
-          >
-            {retrying ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <RefreshCw className="h-4 w-4" />
-            )}
-            Retry {tokenSymbol} Payout
-          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#161A22] p-3.5">
+            <span className="font-mono text-xs text-zinc-200">
+              {shortSolanaAddress(sellerWallet)}
+            </span>
+            <a
+              href={walletSolscanUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-md border border-white/[0.08] bg-[#11141A] px-2.5 py-1 text-[11px] font-medium text-[#38BDF8] transition-colors hover:border-[#38BDF8]/40 hover:text-sky-300"
+            >
+              <ExternalLink className="h-3 w-3" />
+              View Wallet on Solscan
+            </a>
+          </div>
+
+          {onRetryPayout ? (
+            <button
+              type="button"
+              onClick={() => void handleRetry()}
+              disabled={retrying}
+              className={`${primaryButtonClass} w-full`}
+            >
+              {retrying ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              Retry {tokenSymbol} Payout
+            </button>
+          ) : (
+            <>
+              <div className="rounded-xl border border-white/[0.07] bg-[#161A22] p-4 space-y-2.5">
+                <label
+                  htmlFor="failed-payout-sig"
+                  className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-400"
+                >
+                  Payout Transaction Signature (Optional)
+                </label>
+                <input
+                  id="failed-payout-sig"
+                  value={manualReleaseSig}
+                  onChange={(e) => setManualReleaseSig(e.target.value)}
+                  placeholder="Optional: paste Solana payout signature (base58)"
+                  className={`${inputClass} h-10 font-mono text-xs`}
+                />
+                {confirmError && (
+                  <p role="alert" className="text-xs text-rose-400">
+                    {confirmError}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleConfirmReceipt()}
+                disabled={updating}
+                className={`${primaryButtonClass} w-full`}
+              >
+                {updating ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                Confirm Wallet Receipt (Mark Settled)
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

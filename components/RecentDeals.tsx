@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -12,7 +12,6 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
 import {
   normalizeSolanaNetwork,
   normalizeTokenSymbol,
@@ -23,6 +22,8 @@ import { formatTokenAmount } from "@/lib/format";
 import {
   getRecentDeals,
   mergeRecentDeals,
+  saveSellerProfile,
+  STORAGE_SYNC_EVENT,
   type DealRecord,
 } from "@/lib/storage";
 import {
@@ -38,44 +39,74 @@ interface RecentDealsProps {
 
 export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
   const [deals, setDeals] = useState<DealRecord[]>(() => getRecentDeals());
+
+  useEffect(() => {
+    function syncDeals() {
+      setDeals(getRecentDeals());
+    }
+    window.addEventListener(STORAGE_SYNC_EVENT, syncDeals);
+    window.addEventListener("storage", syncDeals);
+    return () => {
+      window.removeEventListener(STORAGE_SYNC_EVENT, syncDeals);
+      window.removeEventListener("storage", syncDeals);
+    };
+  }, []);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [syncQuery, setSyncQuery] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  function extractSellerTokenFromInput(input: string): string | null {
+    const trimmed = input.trim();
+    if (/^[a-f0-9]{64}$/i.test(trimmed)) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.hash.length > 1) {
+        const hp = new URLSearchParams(parsed.hash.slice(1));
+        const ht = hp.get("sellerToken")?.trim();
+        if (ht && /^[a-f0-9]{64}$/i.test(ht)) return ht;
+      }
+      const qt = parsed.searchParams.get("sellerToken")?.trim();
+      if (qt && /^[a-f0-9]{64}$/i.test(qt)) return qt;
+    } catch {
+      // Not a full URL
+    }
+    return null;
+  }
+
   async function handleSync(e: React.FormEvent) {
     e.preventDefault();
-    const query = syncQuery.trim();
-    if (!query) return;
+    const token = extractSellerTokenFromInput(syncQuery);
+    if (!token) {
+      setSyncError(
+        "Paste your Seller Sync Link (or 64-character Seller Token) copied from your original device."
+      );
+      return;
+    }
 
     setSyncing(true);
     setSyncError(null);
     setSyncResult(null);
 
     try {
-      const { data, error } = await supabase
-        .from("escrow_orders")
-        .select(
-          "id, item_title, amount, delivery_fee, token_symbol, network, status, created_at, seller_phone, buyer_phone, vendor_address, seller_wallet_address, buyer_address"
-        )
-        .or(
-          `buyer_phone.ilike.%${query}%,seller_phone.ilike.%${query}%,vendor_address.ilike.%${query}%,seller_wallet_address.ilike.%${query}%`
-        )
-        .order("created_at", { ascending: false })
-        .limit(30);
-
-      if (error) {
-        throw new Error(error.message);
-      }
-
-      if (!data || data.length === 0) {
-        setSyncResult("No orders found matching that identifier.");
-        return;
-      }
-
-      const importedDeals: DealRecord[] = (
-        data as Array<{
+      const res = await fetch("/api/seller/orders", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-arbivo-seller-token": token,
+        },
+        body: JSON.stringify({}),
+        cache: "no-store",
+      });
+      const data = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        seller?: {
+          store_name: string;
+          social_handle?: string | null;
+          payout_address: string;
+        };
+        orders?: Array<{
           id: string;
           item_title: string;
           amount: number;
@@ -84,36 +115,53 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
           network?: SolanaNetwork;
           status: string;
           created_at: string;
-          seller_phone?: string;
-          buyer_phone?: string;
-          vendor_address?: string;
           seller_wallet_address?: string;
-        }>
-      ).map((ord) => {
-        const wallet = ord.seller_wallet_address || ord.vendor_address;
-        const isSellerMatch = Boolean(
-          (ord.seller_phone && ord.seller_phone.includes(query)) ||
-            (wallet && wallet.toLowerCase() === query.toLowerCase())
-        );
+          vendor_address?: string;
+          sellerKey?: string;
+        }>;
+        error?: string;
+      } | null;
 
-        return {
-          id: ord.id,
-          item_title: ord.item_title,
-          amount: Number(ord.amount),
-          delivery_fee: Number(ord.delivery_fee || 0),
-          token_symbol: normalizeTokenSymbol(ord.token_symbol),
-          network: normalizeSolanaNetwork(ord.network),
-          role: isSellerMatch ? "seller" : "buyer",
-          status: ord.status,
-          created_at: ord.created_at,
-          vendor_address: wallet,
-        };
-      });
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || "Seller sync lookup failed.");
+      }
+
+      if (data.seller) {
+        saveSellerProfile({
+          store_name: data.seller.store_name,
+          phone: "",
+          social_handle: data.seller.social_handle ?? "",
+          payout_address: data.seller.payout_address,
+          seller_secret_token: token,
+        });
+      }
+
+      const orders = data.orders ?? [];
+      if (orders.length === 0) {
+        setSyncResult(
+          "Seller profile synced! No escrow orders have been created yet."
+        );
+        return;
+      }
+
+      const importedDeals: DealRecord[] = orders.map((ord) => ({
+        id: ord.id,
+        item_title: ord.item_title,
+        amount: Number(ord.amount),
+        delivery_fee: Number(ord.delivery_fee || 0),
+        token_symbol: normalizeTokenSymbol(ord.token_symbol),
+        network: normalizeSolanaNetwork(ord.network),
+        role: "seller",
+        status: ord.status,
+        created_at: ord.created_at,
+        sellerKey: ord.sellerKey,
+        vendor_address: ord.seller_wallet_address || ord.vendor_address,
+      }));
 
       mergeRecentDeals(importedDeals);
       setDeals(getRecentDeals());
       setSyncResult(
-        `Successfully synced ${importedDeals.length} orders to this device!`
+        `Successfully synced ${importedDeals.length} seller orders to this device!`
       );
       setSyncQuery("");
     } catch (err) {
@@ -195,11 +243,10 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
-                        deal.role === "seller"
-                          ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
-                          : "bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/25"
-                      }`}
+                      className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${deal.role === "seller"
+                        ? "bg-emerald-500/10 text-emerald-300 border border-emerald-500/25"
+                        : "bg-[#38BDF8]/10 text-[#38BDF8] border border-[#38BDF8]/25"
+                        }`}
                     >
                       {deal.role === "seller" ? "Seller" : "Buyer"}
                     </span>
@@ -221,35 +268,35 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
 
                 <div className="mt-4 flex items-center justify-between border-t border-white/[0.07] pt-3">
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                      isReleased
-                        ? "border border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
-                        : isDisputed
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${isReleased
+                      ? "border border-emerald-500/30 bg-emerald-500/15 text-emerald-300"
+                      : isDisputed
                         ? "border border-rose-500/35 bg-rose-500/10 text-rose-300"
                         : isDispatched
-                        ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
-                        : isHeld
-                        ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                        : "border border-white/[0.08] bg-[#161A22] text-zinc-300"
-                    }`}
+                          ? "border border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#38BDF8]"
+                          : isHeld
+                            ? "border border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                            : "border border-white/[0.08] bg-[#161A22] text-zinc-300"
+                      }`}
                   >
                     {isReleased
                       ? "Released"
                       : isDisputed
-                      ? "Disputed"
-                      : isDispatched
-                      ? "Dispatched"
-                      : isHeld
-                      ? "In Escrow"
-                      : "Awaiting Deposit"}
+                        ? "Disputed"
+                        : isDispatched
+                          ? "Dispatched"
+                          : isHeld
+                            ? "In Escrow"
+                            : "Awaiting Deposit"}
                   </span>
 
                   <Link
-                    href={`/order/${deal.id}${
-                      deal.sellerKey
-                        ? `?key=${encodeURIComponent(deal.sellerKey)}`
+                    href={`/order/${deal.id}${deal.sellerKey
+                      ? `#key=${encodeURIComponent(deal.sellerKey)}`
+                      : deal.buyerKey
+                        ? `#buyerKey=${encodeURIComponent(deal.buyerKey)}`
                         : ""
-                    }`}
+                      }`}
                     className="inline-flex min-h-[32px] items-center gap-1 text-xs font-semibold text-emerald-400 transition-colors hover:text-emerald-300 hover:underline"
                   >
                     Track <ArrowRight className="h-3.5 w-3.5" />
@@ -288,16 +335,18 @@ export function RecentDeals({ onOpenSellerDashboard }: RecentDealsProps) {
             </div>
 
             <p className="text-xs text-zinc-400 leading-relaxed">
-              Enter your WhatsApp Phone Number or Solana Wallet Address used on
-              your other device to pull all active and past escrow orders into
-              this browser.
+              Paste your Seller Sync Link or 64-character Seller Token from your
+              original device to securely restore your seller orders. Buyers
+              should save their private{" "}
+              <code className="font-mono text-zinc-300">#buyerKey=</code>{" "}
+              tracker link directly.
             </p>
 
             <form onSubmit={handleSync} className="mt-4 space-y-3.5">
               <input
                 value={syncQuery}
                 onChange={(e) => setSyncQuery(e.target.value)}
-                placeholder="Phone or Solana wallet (e.g. +234...)"
+                placeholder="Paste Seller Sync Link or 64-char token"
                 className={`${inputClass} font-mono text-xs sm:text-sm`}
               />
 
