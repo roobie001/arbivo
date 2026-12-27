@@ -56,6 +56,7 @@ import {
 } from "@/lib/ui";
 import { PageMessage, PageShell } from "@/components/page-shell";
 import { DisputeDrawer } from "@/components/DisputeDrawer";
+import { ContinueOnAnotherDeviceCard } from "@/components/ContinueOnAnotherDeviceCard";
 import { SellerSettlementCard } from "@/components/SellerSettlementCard";
 import { SellerDashboard } from "@/components/SellerDashboard";
 
@@ -86,7 +87,6 @@ function OrderContent({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedTracking, setCopiedTracking] = useState(false);
-  const [copiedBuyerLink, setCopiedBuyerLink] = useState(false);
   const [copiedAddress, setCopiedAddress] = useState(false);
   const [copiedReceipt, setCopiedReceipt] = useState(false);
 
@@ -302,15 +302,6 @@ function OrderContent({ id }: { id: string }) {
     await navigator.clipboard.writeText(url);
     setCopiedTracking(true);
     setTimeout(() => setCopiedTracking(false), 2000);
-  }
-
-  async function copyPrivateBuyerLink() {
-    const key = activeBuyerKey || getOrderBuyerKey(id);
-    if (!key) return;
-    const url = `${window.location.origin}/order/${id}#buyerKey=${encodeURIComponent(key)}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedBuyerLink(true);
-    setTimeout(() => setCopiedBuyerLink(false), 2500);
   }
 
   async function copyBuyerAddressText(text: string) {
@@ -1127,39 +1118,28 @@ function OrderContent({ id }: { id: string }) {
 
       {isAuthenticatedBuyer && (
         <div className="mb-5 space-y-5">
-          {!released && (
+          {!released && activeBuyerKey && (
+            <ContinueOnAnotherDeviceCard
+              orderId={order.id}
+              buyerKey={activeBuyerKey}
+            />
+          )}
+
+          {!released && !activeBuyerKey && (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 rounded-2xl border border-[#38BDF8]/30 bg-[#38BDF8]/[0.08] p-4 text-xs text-zinc-200">
               <div className="flex items-start gap-2.5">
                 <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
                 <div>
                   <p className="font-semibold text-white">
-                    {activeBuyerKey
-                      ? "Save Your Private Buyer Tracker Link"
-                      : "Buyer Authorization Key Required to Release"}
+                    Buyer Authorization Key Required to Release
                   </p>
                   <p className="mt-0.5 leading-relaxed text-zinc-300">
-                    {activeBuyerKey
-                      ? "Bookmark or copy this link now. Only your private tracker link holds the key needed to release funds or open a dispute on another device."
-                      : "Open this page from the browser where you submitted checkout (or via your saved #buyerKey= tracker link) to confirm delivery and release funds."}
+                    Open this page from the browser where you submitted checkout
+                    (or via your saved #buyerKey= tracker link) to confirm
+                    delivery and release funds.
                   </p>
                 </div>
               </div>
-              {activeBuyerKey && (
-                <button
-                  type="button"
-                  onClick={() => void copyPrivateBuyerLink()}
-                  className="inline-flex shrink-0 min-h-[36px] items-center gap-1.5 rounded-xl border border-[#38BDF8]/35 bg-[#090B0E] px-3 py-1.5 text-xs font-semibold text-[#38BDF8] hover:bg-[#161A22] transition"
-                >
-                  {copiedBuyerLink ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copiedBuyerLink
-                    ? "Private Link Copied!"
-                    : "Save Tracker Link"}
-                </button>
-              )}
             </div>
           )}
 

@@ -64,6 +64,7 @@ import {
   primaryButtonClass,
   secondaryButtonClass,
 } from "@/lib/ui";
+import { ContinueOnAnotherDeviceCard } from "@/components/ContinueOnAnotherDeviceCard";
 
 type CheckoutTab = "scan" | "manual";
 
@@ -612,6 +613,7 @@ export function SolanaCheckoutModal({
 
   const fiatEquiv = formatTokenEquivalents(amount, tokenSymbol, prices);
   const exactAmountStr = formatSolanaPayAmount(amount, tokenSymbol);
+  const activeBuyerKey = mounted ? (buyerKey ?? getOrderBuyerKey(order.id)) : null;
 
   const manualFields = [
     ["Arbivo Escrow Vault Address", order.escrow_vault_address, "vault"],
@@ -981,6 +983,21 @@ export function SolanaCheckoutModal({
                   </button>
                 </div>
               </div>
+            )}
+
+            {activeBuyerKey && (
+              <details className="mt-4 rounded-xl border border-[#38BDF8]/25 bg-[#090B0E] p-3">
+                <summary className="cursor-pointer font-mono text-[11px] font-semibold uppercase tracking-wider text-[#38BDF8] hover:text-sky-300">
+                  Continue on another device (Tracker Link &amp; QR)
+                </summary>
+                <div className="mt-3">
+                  <ContinueOnAnotherDeviceCard
+                    orderId={order.id}
+                    buyerKey={activeBuyerKey}
+                    compact
+                  />
+                </div>
+              </details>
             )}
           </>
         )}

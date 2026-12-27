@@ -128,7 +128,7 @@ async function handleBuyerUpdate(
         {
           success: false,
           error:
-            `Checkout for order #${id.slice(0, 8)} has already been claimed. Use your saved buyer session or tracker link.`,
+            "Open the tracker link you saved when you started checkout. If you lost it, ask the seller to cancel and recreate the order.",
         },
         { status: 403 }
       );
@@ -148,7 +148,8 @@ async function handleBuyerUpdate(
       return NextResponse.json(
         {
           success: false,
-          error: "Order checkout was already claimed by another session.",
+          error:
+            "Open the tracker link you saved when you started checkout. If you lost it, ask the seller to cancel and recreate the order.",
         },
         { status: 409 }
       );
