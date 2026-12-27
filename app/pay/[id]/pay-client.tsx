@@ -52,15 +52,22 @@ import {
   secondaryButtonClass,
 } from "@/lib/ui";
 import { ArbivoLogo } from "@/components/BrandLogo";
+import { ContinueOnAnotherDeviceCard } from "@/components/ContinueOnAnotherDeviceCard";
 import { PageShell } from "@/components/page-shell";
 import { PhoneInput } from "@/components/phone-input";
 import { SolanaCheckoutModal } from "@/components/solana-checkout-modal";
 
 interface PayClientProps {
   initialOrder: EscrowOrder;
+  initialClaimed?: boolean;
+  initialHasBuyerCookie?: boolean;
 }
 
-export function PayClient({ initialOrder }: PayClientProps) {
+export function PayClient({
+  initialOrder,
+  initialClaimed = false,
+  initialHasBuyerCookie = false,
+}: PayClientProps) {
   const router = useRouter();
   const [order, setOrder] = useState<EscrowOrder>(initialOrder);
 
@@ -85,11 +92,18 @@ export function PayClient({ initialOrder }: PayClientProps) {
   const [buyerKey, setBuyerKey] = useState<string | null>(() =>
     getOrderBuyerKey(initialOrder.id)
   );
+  const [claimedLocked, setClaimedLocked] = useState(false);
   const [walletProof, setWalletProof] = useState<{
     buyerWallet: string;
     signatureBase64: string;
   } | null>(null);
   const [verifyingWallet, setVerifyingWallet] = useState(false);
+
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false
+  );
 
   const hasBrowserWallet = useSyncExternalStore(
     subscribeBrowserSolanaProvider,
@@ -235,6 +249,9 @@ export function PayClient({ initialOrder }: PayClientProps) {
       } | null;
 
       if (!res.ok || !data?.success) {
+        if ((res.status === 403 || res.status === 409) && !existingBuyerKey) {
+          setClaimedLocked(true);
+        }
         setError(data?.error || "Failed to save buyer details.");
         return;
       }
@@ -341,6 +358,13 @@ export function PayClient({ initialOrder }: PayClientProps) {
     order.status === "HELD_IN_ESCROW" ||
     order.status === "DISPATCHED" ||
     order.status === "FUNDS_RELEASED";
+  const activeBuyerKey = mounted ? buyerKey : null;
+  const showClaimedInstructions =
+    !isDisputed &&
+    !isPaid &&
+    !displayedTxid &&
+    (claimedLocked ||
+      (initialClaimed && !initialHasBuyerCookie && !activeBuyerKey));
 
   const buyerHeaderSlot = (
     <div className="flex shrink-0 items-center gap-2">
@@ -503,6 +527,38 @@ export function PayClient({ initialOrder }: PayClientProps) {
                 View on Solscan <ExternalLink className="h-4 w-4" />
               </a>
             )}
+          </div>
+
+          {activeBuyerKey && (
+            <div className="mt-6">
+              <ContinueOnAnotherDeviceCard
+                orderId={order.id}
+                buyerKey={activeBuyerKey}
+                compact
+              />
+            </div>
+          )}
+        </div>
+      ) : showClaimedInstructions ? (
+        <div className={`${cardClass} border-[#38BDF8]/30 bg-[#11141A] p-7 text-center`}>
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#38BDF8]/35 bg-[#38BDF8]/15 text-[#38BDF8]">
+            <Shield className="h-7 w-7" />
+          </div>
+          <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+            Checkout Active on Original Device
+          </h2>
+          <p className="mt-2.5 text-sm text-zinc-300 leading-relaxed max-w-md mx-auto">
+            Open the tracker link you saved when you started checkout to view
+            this order, complete payment, or manage escrow. If you lost your
+            tracker link, ask the seller to cancel and recreate the order.
+          </p>
+          <div className="mt-6">
+            <Link
+              href={`/order/${order.id}`}
+              className={`${secondaryButtonClass} w-full sm:w-auto px-6`}
+            >
+              View Public Order Status <ArrowRight className="h-4 w-4" />
+            </Link>
           </div>
         </div>
       ) : (
@@ -687,6 +743,16 @@ export function PayClient({ initialOrder }: PayClientProps) {
               </li>
             </ul>
           </div>
+
+          {activeBuyerKey && (
+            <div className="mt-5">
+              <ContinueOnAnotherDeviceCard
+                orderId={order.id}
+                buyerKey={activeBuyerKey}
+                compact
+              />
+            </div>
+          )}
         </form>
       )}
 

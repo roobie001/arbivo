@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Home, PackageSearch, RefreshCw } from "lucide-react";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 import type { EscrowOrder } from "@/lib/supabase";
 import { normalizeTokenSymbol } from "@/lib/solana";
+import { buyerCookieName, safeEqual } from "@/lib/server-auth";
 import { PageShell } from "@/components/page-shell";
 import { primaryButtonClass, secondaryButtonClass } from "@/lib/ui";
 import { PayClient } from "./pay-client";
@@ -59,6 +61,43 @@ async function getOrder(id: string): Promise<EscrowOrder | null> {
   } catch (err) {
     console.error("[PayPage:Server] Failed to fetch order:", err);
     return null;
+  }
+}
+
+async function getClaimStatus(id: string): Promise<{
+  isClaimed: boolean;
+  hasBuyerCookie: boolean;
+}> {
+  const cleanId = id?.trim();
+  const isUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      cleanId ?? ""
+    );
+  if (!isUuid) {
+    return { isClaimed: false, hasBuyerCookie: false };
+  }
+
+  try {
+    const [admin, cookieStore] = await Promise.all([
+      Promise.resolve(getSupabaseAdmin()),
+      cookies(),
+    ]);
+    const { data: secretRow } = await admin
+      .from("escrow_order_secrets")
+      .select("buyer_secret_key")
+      .eq("order_id", cleanId)
+      .maybeSingle();
+
+    const storedKey = secretRow?.buyer_secret_key ?? null;
+    if (!storedKey) {
+      return { isClaimed: false, hasBuyerCookie: false };
+    }
+
+    const cookieKey = cookieStore.get(buyerCookieName(cleanId))?.value?.trim();
+    const hasBuyerCookie = Boolean(cookieKey && safeEqual(cookieKey, storedKey));
+    return { isClaimed: true, hasBuyerCookie };
+  } catch {
+    return { isClaimed: false, hasBuyerCookie: false };
   }
 }
 
@@ -137,5 +176,13 @@ export default async function PayPage({ params }: PageProps) {
     );
   }
 
-  return <PayClient initialOrder={order} />;
+  const claimStatus = await getClaimStatus(id);
+
+  return (
+    <PayClient
+      initialOrder={order}
+      initialClaimed={claimStatus.isClaimed}
+      initialHasBuyerCookie={claimStatus.hasBuyerCookie}
+    />
+  );
 }
