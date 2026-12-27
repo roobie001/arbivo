@@ -43,6 +43,7 @@ create table if not exists escrow_orders (
   release_txid text,
   paid_at timestamptz,
   funded_at timestamptz,
+  released_at timestamptz,
   confirmations integer not null default 0,
   created_at timestamptz not null default now()
 );
@@ -81,11 +82,52 @@ create index if not exists idx_escrow_orders_buyer_wallet_open
 create index if not exists idx_escrow_dispute_messages_order_id
   on escrow_dispute_messages (order_id, created_at);
 
+-- 4b. Payout Attempt Tracking & Single Active Lock (service-role only)
+create table if not exists payout_attempts (
+  id uuid primary key default gen_random_uuid(),
+  order_id uuid not null references escrow_orders (id) on delete cascade,
+  attempt_number integer not null check (attempt_number > 0),
+  status text not null check (status in ('started', 'succeeded', 'failed', 'unknown')),
+  txid text,
+  error_message text,
+  acted_by text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create unique index if not exists idx_payout_attempts_order_attempt_num
+  on payout_attempts (order_id, attempt_number);
+
+create unique index if not exists idx_payout_attempts_one_started_per_order
+  on payout_attempts (order_id)
+  where status = 'started';
+
+create index if not exists idx_payout_attempts_started_created
+  on payout_attempts (created_at)
+  where status = 'started';
+
+-- 4c. Admin Payout Recovery Audit Log (service-role only)
+create table if not exists payout_audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  order_id uuid references escrow_orders (id) on delete set null,
+  acted_by text not null,
+  action text not null,
+  result text not null,
+  txid text,
+  details jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_payout_audit_logs_order_created
+  on payout_audit_logs (order_id, created_at desc);
+
 -- 6. Row Level Security (Service-role only; zero anon/public policies)
 alter table sellers enable row level security;
 alter table escrow_orders enable row level security;
 alter table escrow_order_secrets enable row level security;
 alter table escrow_dispute_messages enable row level security;
+alter table payout_attempts enable row level security;
+alter table payout_audit_logs enable row level security;
 
 drop policy if exists "Sellers can read their profile by token" on sellers;
 drop policy if exists "Anyone can read escrow orders" on escrow_orders;
@@ -97,6 +139,8 @@ revoke all on table sellers from anon, authenticated;
 revoke all on table escrow_orders from anon, authenticated;
 revoke all on table escrow_order_secrets from anon, authenticated;
 revoke all on table escrow_dispute_messages from anon, authenticated;
+revoke all on table payout_attempts from anon, authenticated;
+revoke all on table payout_audit_logs from anon, authenticated;
 
 -- 7. Optional Dispute Evidence Storage Bucket (for external image uploads)
 insert into storage.buckets (id, name, public)
